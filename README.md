@@ -56,7 +56,7 @@ itsm-platform/
 
 ```bash
 # Clone the repo
-git clone https://github.com/dramitsinghindia/ITSM.git
+git clone https://github.com/dr1320/ITSM.git
 cd ITSM
 
 # Copy environment file

@@ -39,7 +39,7 @@ spec:
       # may run this at once; the runner serialises on a Postgres advisory lock.
       initContainers:
         - name: migrate
-          image: ghcr.io/dramitsinghindia/itsm-backend:latest
+          image: ghcr.io/dr1320/itsm-backend:latest
           command: ["node", "dist/db/migrate.js"]
           env:
             - name: PG_HOST
@@ -63,7 +63,7 @@ spec:
                   key: APP_DB_PASSWORD
       containers:
         - name: backend
-          image: ghcr.io/dramitsinghindia/itsm-backend:latest
+          image: ghcr.io/dr1320/itsm-backend:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 4000

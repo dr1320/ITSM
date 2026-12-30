@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/dramitsinghindia/itsm-frontend:latest
+          image: ghcr.io/dr1320/itsm-frontend:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
