@@ -165,7 +165,18 @@ Set up under **Admin > Escalation**: pick a template (small team, mid-size IT, r
 - A ticket with no group goes to the lowest-tier group. A step that reaches nobody goes to the fallback roles.
 - Countdowns pause while a ticket waits for the customer or a supplier. Resolving, closing or cancelling ends the escalation.
 - Running escalations keep the rules they started with. Restricted tickets are never moved automatically, and their text never appears in messages.
+- Before saving anything, **Who would be alerted?** shows the exact people for an imagined ticket, now or at a chosen time. It alerts nobody.
 - Every step is kept in the ticket's escalation history and the audit log. Metrics: `itsm_escalations_total`, `itsm_escalation_acknowledge_seconds`. Set `ESCALATION_ENABLED=false` to switch the engine off.
+
+### On call, holiday cover and service owners
+
+The **On call** page (from the workspace) shows who answers for each group.
+
+- **Rota:** administrators choose the order, turn length, handover time and time zone. "On call" escalation steps alert that person only; a group without a rota is alerted as a whole.
+- **Take over a period:** a member can put themselves on call, for example to swap; an administrator can choose anyone.
+- **Absences:** staff enter their own dates and who covers. Escalations then go to that person, or for on-call steps to the next one in the rota if nobody is named. No reason is asked or stored.
+- **Service owners** are set under Admin > Escalation. They are alerted when an agent names the affected service on the ticket.
+- If everyone a policy names is away without cover, the fallback roles are alerted anyway, so a ticket never alerts nobody.
 
 ### Alert emails
 

@@ -42,6 +42,8 @@ export interface NewTicket {
   requesterId?: string;
   assignmentGroupId?: string;
   assigneeId?: string;
+  /** Affected service (configuration item). Staff only. */
+  serviceId?: string;
   channel?: 'portal' | 'email' | 'slack' | 'teams' | 'api' | 'monitoring' | 'phone';
 }
 
@@ -192,7 +194,7 @@ export class TicketsService {
     if (!staff && (input.requesterId && input.requesterId !== actor.id)) {
       throw new BadRequestException('You can only raise tickets for yourself');
     }
-    const routed = staff ? input : { ...input, assignmentGroupId: undefined, assigneeId: undefined, channel: 'portal' as const };
+    const routed = staff ? input : { ...input, assignmentGroupId: undefined, assigneeId: undefined, serviceId: undefined, channel: 'portal' as const };
 
     const ticket = await this.run(actor, async (tx) => {
       const status = routed.assigneeId || routed.assignmentGroupId ? 'assigned' : 'new';
@@ -221,6 +223,12 @@ export class TicketsService {
         ],
       );
       const row = inserted.rows[0];
+      if (routed.serviceId) {
+        await tx.query(
+          `INSERT INTO ticket_ci (tenant_id, ticket_id, ci_id) VALUES (current_setting('app.tenant_id')::uuid, $1, $2)`,
+          [row.id, routed.serviceId],
+        );
+      }
 
       const policies = await this.sla.policiesFor(asTx(tx), {
         type: row.type,
@@ -266,7 +274,13 @@ export class TicketsService {
             `SELECT id, name FROM assignment_group WHERE tenant_id = current_setting('app.tenant_id')::uuid ORDER BY name`,
           )
         : { rows: [] };
-      return { categories: categories.rows, groups: groups.rows };
+      const services = isStaff(actor)
+        ? await tx.query(
+            `SELECT id, name FROM config_item WHERE tenant_id = current_setting('app.tenant_id')::uuid AND lifecycle NOT IN ('retired', 'disposed')
+              ORDER BY criticality, name LIMIT 500`,
+          )
+        : { rows: [] };
+      return { categories: categories.rows, groups: groups.rows, services: services.rows };
     });
   }
 

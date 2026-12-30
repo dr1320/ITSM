@@ -65,6 +65,11 @@ class CreateTicketDto {
   @IsUuidFormat()
   assigneeId?: string;
 
+  /** Staff only: affected service (configuration item). */
+  @IsOptional()
+  @IsUuidFormat()
+  serviceId?: string;
+
   @IsOptional()
   @IsIn(['portal', 'email', 'slack', 'teams', 'api', 'monitoring', 'phone'])
   channel?: NewTicket['channel'];

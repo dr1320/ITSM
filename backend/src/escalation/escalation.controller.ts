@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Length, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsISO8601, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -9,7 +9,7 @@ import { User } from '../auth/auth.service';
 import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { EscalationAdminService } from './escalation-admin.service';
 import { EscalationService } from './escalation.service';
-import type { Step } from './policy';
+import type { Policy, Step } from './policy';
 
 class EscalateDto {
   @IsIn(['expert', 'management'])
@@ -68,6 +68,36 @@ class LinkDto {
   id!: string | null;
 }
 
+class PreviewDto {
+  @IsIn(['incident', 'request', 'problem', 'change'])
+  type!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  priority!: number;
+
+  @IsOptional()
+  @IsUuidFormat()
+  groupId?: string;
+
+  @IsOptional()
+  @IsUuidFormat()
+  assigneeId?: string;
+
+  @IsOptional()
+  @IsUuidFormat()
+  serviceId?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  at?: string;
+
+  @IsOptional()
+  @IsObject()
+  policy?: Policy;
+}
+
 /** Escalation of one ticket. Staff only: history can name people and internal reasons. */
 @ApiTags('tickets')
 @ApiBearerAuth()
@@ -122,6 +152,18 @@ export class EscalationAdminController {
   update(@Param('id', ParseUUIDPipe) id: string, @Body() body: PolicyDto, @CurrentUser() user: User) {
     const { version, ...policy } = body;
     return this.admin.updatePolicy(user, id, version, policy);
+  }
+
+  @Post('preview')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Who would be alerted for a ticket like this. Alerts nobody.' })
+  preview(@Body() body: PreviewDto, @CurrentUser() user: User) {
+    return this.admin.preview(user, { ...body, at: body.at ? new Date(body.at) : undefined });
+  }
+
+  @Put('services/:id/owner')
+  serviceOwner(@Param('id', ParseUUIDPipe) id: string, @Body() body: LinkDto, @CurrentUser() user: User) {
+    return this.admin.setServiceOwner(user, id, body.id);
   }
 
   @Put('groups/:id/next')

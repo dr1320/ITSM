@@ -58,12 +58,15 @@ export interface NewTicketInput {
   urgency?: 1 | 2 | 3;
   categoryId?: string;
   assignmentGroupId?: string;
+  serviceId?: string;
 }
 
 export interface TicketFormOptions {
   categories: Array<{ id: string; name: string }>;
   /** Empty for end users, who cannot route tickets. */
   groups: Array<{ id: string; name: string }>;
+  /** Services a ticket can affect. Empty for end users. */
+  services: Array<{ id: string; name: string }>;
 }
 
 export interface Activity {
@@ -373,7 +376,42 @@ export interface EscalationSettings {
   policies: EscalationPolicy[];
   groups: Array<{ id: string; name: string; tier: number; nextGroupId: string | null; members: number }>;
   staff: Array<{ id: string; name: string; roles: string[]; managerId: string | null }>;
+  services: Array<{ id: string; name: string; criticality: number; ownerId: string | null }>;
   warnings: string[];
   slaPercents: number[];
   templates: Array<{ id: string; title: string; description: string }>;
+}
+
+export interface EscalationPreview {
+  policyName: string | null;
+  steps: Array<{
+    when: EscalationStep['when'];
+    people: Array<{ id: string; name: string; why: string }>;
+    usedFallback: boolean;
+    movesTo: string | null;
+  }>;
+}
+
+// ========== On call ==========
+
+export interface Rota {
+  timezone: string;
+  handover: string;
+  shiftDays: number;
+  startsOn: string;
+  members: string[];
+}
+
+export interface OnCallOverview {
+  groups: Array<{
+    id: string;
+    name: string;
+    members: Array<{ id: string; name: string }>;
+    rota: Rota | null;
+    now: Array<{ id: string; name: string; why: string }>;
+    turns: Array<{ userId: string; startsAt: string; endsAt: string }>;
+    overrides: Array<{ id: string; userId: string; startsAt: string; endsAt: string }>;
+  }>;
+  absences: Array<{ id: string; userId: string; delegateId: string | null; startsAt: string; endsAt: string }>;
+  staff: Array<{ id: string; name: string }>;
 }

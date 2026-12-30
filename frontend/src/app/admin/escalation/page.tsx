@@ -1,18 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { escalationApi } from '@/lib/api';
+import { Preview } from '@/components/admin/escalation-preview';
 import type { EscalationPolicy, EscalationSettings, EscalationStep } from '@/lib/types';
 
 const TARGETS: Array<[string, string]> = [
   ['assignee', 'Assignee'],
   ['group', "Ticket's group"],
+  ['on_call', 'On call in the group'],
   ['next_group', 'Next group'],
+  ['next_group_on_call', 'On call in the next group'],
   ['assignee_manager', "Assignee's manager"],
+  ['service_owner', 'Service owner'],
   ['role:tier2_specialist', 'Specialists'],
   ['role:change_manager', 'Change managers'],
   ['role:tenant_admin', 'Administrators'],
@@ -87,8 +92,8 @@ function PolicyEditor({ policy, percents, onSave }: { policy: EscalationPolicy; 
                   </Button>
                 </div>
                 <div className="mt-2 space-y-2">
-                  <Checks legend="Alert" options={TARGETS} value={s.notify} onChange={(notify) => setStep(i, { ...s, notify, transfer: s.transfer && notify.includes('next_group') })} />
-                  {s.notify.includes('next_group') && (
+                  <Checks legend="Alert" options={TARGETS} value={s.notify} onChange={(notify) => setStep(i, { ...s, notify, transfer: s.transfer && notify.some((t) => t.startsWith('next_group')) })} />
+                  {s.notify.some((t) => t.startsWith('next_group')) && (
                     <label className="flex items-center gap-1.5 text-sm">
                       <input type="checkbox" checked={!!s.transfer} onChange={(e) => setStep(i, { ...s, transfer: e.target.checked })} />
                       Also move the ticket to the next group
@@ -159,6 +164,7 @@ export default function EscalationSettingsPage() {
         <h1 className="text-2xl font-bold tracking-tight">Escalation</h1>
         <p className="text-sm text-muted-foreground">
           Who is alerted, and when, if a ticket runs late or nobody responds. Changes apply to new escalations; ones already running keep their rules.
+          On-call rotas and absences are on the <Link href="/on-call" className="underline">On call</Link> page.
         </p>
       </header>
 
@@ -175,6 +181,8 @@ export default function EscalationSettingsPage() {
               ))}
             </ul>
           )}
+
+          <Preview settings={data} />
 
           <Card>
             <CardHeader className="pb-3"><CardTitle className="text-base">Start from a template</CardTitle></CardHeader>
@@ -206,7 +214,7 @@ export default function EscalationSettingsPage() {
               <CardContent className="space-y-3">
                 {data.groups.map((g) => (
                   <label key={g.id} className="flex items-center justify-between gap-3 text-sm">
-                    <span>{g.name} <span className="text-xs text-muted-foreground">tier {g.tier}, {g.members} people</span></span>
+                    <span>{g.name} <span className="text-xs text-muted-foreground">tier {g.tier}, {g.members} {g.members === 1 ? 'person' : 'people'}</span></span>
                     <select className={field} value={g.nextGroupId ?? ''} onChange={(e) => void run(() => escalationApi.setNextGroup(g.id, e.target.value || null))}>
                       <option value="">Management</option>
                       {data.groups.filter((o) => o.id !== g.id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -230,6 +238,25 @@ export default function EscalationSettingsPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Service owners</CardTitle>
+              <p className="text-sm text-muted-foreground">Alerted by "Service owner" steps when a ticket names the service it affects.</p>
+            </CardHeader>
+            <CardContent className="grid gap-3 md:grid-cols-2">
+              {data.services.length === 0 && <p className="text-sm text-muted-foreground">There are no services in the configuration database yet.</p>}
+              {data.services.map((s) => (
+                <label key={s.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span>{s.name}</span>
+                  <select className={field} value={s.ownerId ?? ''} onChange={(e) => void run(() => escalationApi.setServiceOwner(s.id, e.target.value || null))}>
+                    <option value="">None</option>
+                    {data.staff.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  </select>
+                </label>
+              ))}
+            </CardContent>
+          </Card>
         </>
       )}
     </div>

@@ -15,12 +15,15 @@ export const ROLES = ['tier1_agent', 'tier2_specialist', 'change_manager', 'tena
  * People are named by their relationship to the ticket, so policies survive staff changes.
  *   assignee          who is working on it
  *   group             its assignment group; the lowest tier if it has none
+ *   on_call           whoever is on call for that group; the whole group if it has no rota
  *   next_group        the group its group escalates to
+ *   next_group_on_call  whoever is on call there
  *   assignee_manager  the assignee's manager
+ *   service_owner     owners of the services the ticket affects
  *   role:<role>       everyone with that role
  */
 export type Target = string;
-const TARGET = new RegExp(`^(assignee|group|next_group|assignee_manager|role:(${ROLES.join('|')}))$`);
+const TARGET = new RegExp(`^(assignee|group|on_call|next_group|next_group_on_call|assignee_manager|service_owner|role:(${ROLES.join('|')}))$`);
 
 export type When = { sla: number } | { unacknowledged: number };
 
@@ -64,7 +67,7 @@ export function validatePolicy(p: Policy, slaPercents: number[]): string[] {
     } else errors.push(`${n}: choose an SLA percentage, or 1 to 10080 minutes without acknowledgement`);
     if (!Array.isArray(s?.notify) || s.notify.length === 0) errors.push(`${n}: choose at least one person or group to alert`);
     else for (const t of s.notify) if (!TARGET.test(t)) errors.push(`${n}: unknown target "${t}"`);
-    if (s?.transfer && !s.notify?.includes('next_group')) errors.push(`${n}: moving the ticket needs "next group" among those alerted`);
+    if (s?.transfer && !s.notify?.some((t) => t.startsWith('next_group'))) errors.push(`${n}: moving the ticket needs "next group" among those alerted`);
   });
 
   if (!Array.isArray(p.fallback) || p.fallback.length === 0) errors.push('Choose who is alerted when a step reaches nobody');
@@ -109,7 +112,7 @@ export const TEMPLATES: Record<'small' | 'midsize' | 'regulated', Template> = {
     description: 'One group, then the administrator. No tiers.',
     policies: [
       P('All tickets', {}, false, [
-        { when: { sla: 75 }, notify: ['group'] },
+        { when: { sla: 75 }, notify: ['on_call'] },
         { when: { sla: 100 }, notify: ['group', 'role:tenant_admin'] },
         { when: { unacknowledged: 60 }, notify: ['role:tenant_admin'] },
       ], ['role:tenant_admin']),
@@ -121,19 +124,19 @@ export const TEMPLATES: Record<'small' | 'midsize' | 'regulated', Template> = {
     policies: [
       P('Priority 1', { priority: [1] }, false, [
         { when: { sla: 75 }, notify: ['group'] },
-        { when: { sla: 90 }, notify: ['next_group', 'assignee_manager'] },
-        { when: { sla: 100 }, notify: ['next_group', 'role:change_manager'] },
+        { when: { sla: 90 }, notify: ['next_group_on_call', 'assignee_manager', 'service_owner'] },
+        { when: { sla: 100 }, notify: ['next_group_on_call', 'service_owner', 'role:change_manager'] },
         { when: { unacknowledged: 15 }, notify: ['next_group', 'role:change_manager'], transfer: true },
         { when: { unacknowledged: 15 }, notify: ['role:tenant_admin'] },
       ], LEADERS),
       P('Priority 2', { priority: [2] }, true, [
-        { when: { sla: 90 }, notify: ['next_group'] },
-        { when: { sla: 100 }, notify: ['next_group', 'assignee_manager'] },
+        { when: { sla: 90 }, notify: ['next_group_on_call'] },
+        { when: { sla: 100 }, notify: ['next_group_on_call', 'assignee_manager'] },
         { when: { unacknowledged: 30 }, notify: ['role:change_manager'] },
       ], LEADERS),
       P('Everything else', {}, true, [
-        { when: { sla: 90 }, notify: ['group'] },
-        { when: { sla: 100 }, notify: ['next_group'] },
+        { when: { sla: 90 }, notify: ['on_call'] },
+        { when: { sla: 100 }, notify: ['next_group_on_call'] },
         { when: { unacknowledged: 240 }, notify: ['role:change_manager'] },
       ], LEADERS),
     ],
@@ -144,14 +147,14 @@ export const TEMPLATES: Record<'small' | 'midsize' | 'regulated', Template> = {
     policies: [
       P('Priority 1 and 2', { priority: [1, 2] }, false, [
         { when: { sla: 75 }, notify: ['group', 'assignee_manager'] },
-        { when: { sla: 90 }, notify: ['next_group', 'role:change_manager'] },
-        { when: { sla: 100 }, notify: ['next_group', 'role:change_manager', 'role:tenant_admin'] },
+        { when: { sla: 90 }, notify: ['next_group_on_call', 'service_owner', 'role:change_manager'] },
+        { when: { sla: 100 }, notify: ['next_group_on_call', 'service_owner', 'role:change_manager', 'role:tenant_admin'] },
         { when: { unacknowledged: 15 }, notify: ['next_group', 'role:change_manager'], transfer: true },
         { when: { unacknowledged: 15 }, notify: ['role:tenant_admin'] },
       ], LEADERS, true),
       P('Everything else', {}, true, [
-        { when: { sla: 90 }, notify: ['next_group'] },
-        { when: { sla: 100 }, notify: ['next_group', 'role:change_manager'] },
+        { when: { sla: 90 }, notify: ['next_group_on_call'] },
+        { when: { sla: 100 }, notify: ['next_group_on_call', 'role:change_manager'] },
         { when: { unacknowledged: 120 }, notify: ['role:tenant_admin'] },
       ], LEADERS, true),
     ],

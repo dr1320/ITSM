@@ -1,4 +1,7 @@
 import type {
+  EscalationPreview,
+  OnCallOverview,
+  Rota,
   EscalationPolicy,
   EscalationSettings,
   TicketEscalation,
@@ -376,4 +379,20 @@ export const escalationApi = {
     request<EscalationSettings>(`/admin/escalation/groups/${groupId}/next`, { method: 'PUT', body: JSON.stringify({ id }) }),
   setManager: (userId: string, id: string | null) =>
     request<EscalationSettings>(`/admin/escalation/users/${userId}/manager`, { method: 'PUT', body: JSON.stringify({ id }) }),
+  setServiceOwner: (serviceId: string, id: string | null) =>
+    request<EscalationSettings>(`/admin/escalation/services/${serviceId}/owner`, { method: 'PUT', body: JSON.stringify({ id }) }),
+  preview: (body: { type: string; priority: number; groupId?: string; assigneeId?: string; serviceId?: string; at?: string }) =>
+    request<EscalationPreview>('/admin/escalation/preview', { method: 'POST', body: JSON.stringify(body) }),
+};
+
+export const onCallApi = {
+  overview: () => request<OnCallOverview>('/on-call'),
+  setRota: (groupId: string, rota: Rota) => request<OnCallOverview>(`/on-call/groups/${groupId}/rota`, { method: 'PUT', body: JSON.stringify(rota) }),
+  removeRota: (groupId: string) => request<OnCallOverview>(`/on-call/groups/${groupId}/rota`, { method: 'DELETE' }),
+  takeOver: (groupId: string, body: { userId: string; startsAt: string; endsAt: string }) =>
+    request<OnCallOverview>(`/on-call/groups/${groupId}/overrides`, { method: 'POST', body: JSON.stringify(body) }),
+  removeOverride: (id: string) => request<OnCallOverview>(`/on-call/overrides/${id}`, { method: 'DELETE' }),
+  addAbsence: (body: { userId?: string; delegateId?: string; startsAt: string; endsAt: string }) =>
+    request<OnCallOverview>('/on-call/absences', { method: 'POST', body: JSON.stringify(body) }),
+  removeAbsence: (id: string) => request<OnCallOverview>(`/on-call/absences/${id}`, { method: 'DELETE' }),
 };

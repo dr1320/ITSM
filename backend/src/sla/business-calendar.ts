@@ -37,7 +37,7 @@ const DAY_MS = 86_400_000;
 /** Upper bound on the search for working time: ten years of days. */
 const MAX_DAYS = 3660;
 
-interface LocalDate {
+export interface LocalDate {
   y: number;
   m: number; // 1-12
   d: number;
@@ -73,7 +73,7 @@ function offsetAt(timezone: string, instant: number): number {
   return asUtc - Math.floor(instant / 1000) * 1000;
 }
 
-function localDateOf(timezone: string, instant: number): LocalDate {
+export function localDateOf(timezone: string, instant: number): LocalDate {
   const shifted = new Date(instant + offsetAt(timezone, instant));
   return { y: shifted.getUTCFullYear(), m: shifted.getUTCMonth() + 1, d: shifted.getUTCDate() };
 }
@@ -83,7 +83,7 @@ function localDateOf(timezone: string, instant: number): LocalDate {
  * In a DST gap (the wall time does not exist) the result is the first valid
  * instant after the gap; in an overlap it is the earlier of the two instants.
  */
-function localToUtc(timezone: string, date: LocalDate, minutes: number): number {
+export function localToUtc(timezone: string, date: LocalDate, minutes: number): number {
   const wall = Date.UTC(date.y, date.m - 1, date.d) + minutes * 60_000;
   const first = wall - offsetAt(timezone, wall);
   const second = wall - offsetAt(timezone, first);
@@ -98,7 +98,7 @@ function localToUtc(timezone: string, date: LocalDate, minutes: number): number 
   return Math.max(first, second); // gap
 }
 
-function addDays(date: LocalDate, days: number): LocalDate {
+export function addDays(date: LocalDate, days: number): LocalDate {
   const t = new Date(Date.UTC(date.y, date.m - 1, date.d) + days * DAY_MS);
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 }
@@ -112,7 +112,7 @@ function weekdayOf(date: LocalDate): Weekday {
   return new Date(Date.UTC(date.y, date.m - 1, date.d)).getUTCDay() as Weekday;
 }
 
-function parseMinutes(hhmm: string): number {
+export function parseMinutes(hhmm: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
   if (!match) throw new Error(`Invalid time "${hhmm}", expected HH:mm`);
   const minutes = Number(match[1]) * 60 + Number(match[2]);

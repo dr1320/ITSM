@@ -19,6 +19,7 @@ import { addBusinessMs } from '../sla/business-calendar';
 import { PgCalendarRepo } from '../sla/sla.module';
 import { Database } from '../tickets/database.module';
 import type { Actor } from '../tickets/tickets.service';
+import { Person, Subject, recipients, resolve } from './people';
 import { Policy, Target, isSla, selectPolicy, slaStep, waitingStep } from './policy';
 
 const POLL_MS = 5_000;
@@ -34,9 +35,9 @@ const MANUAL_POLICY: Policy = {
   fallback: ['role:change_manager', 'role:tenant_admin'],
 };
 
-interface TicketRow {
+interface TicketRow extends Subject {
   id: string; number: string; type: string; status: string; priority: number; impact: number; urgency: number;
-  category: string | null; channel: string; assignee_id: string | null; assignment_group_id: string | null; next_group_id: string | null;
+  category: string | null; channel: string;
   next_group_name: string | null; restricted: boolean;
 }
 
@@ -91,8 +92,8 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
       const what = metric === 'response' ? 'first response' : 'resolution';
       const reason = percent === 100 ? `The ${what} deadline was missed` : `${percent}% of the ${what} time is used`;
       // The normal SLA alert already reached these people; do not alert them twice.
-      const told = await this.resolve(tx, ticket, percent === 100 ? ['assignee', 'group'] : [ticket.assignee_id ? 'assignee' : 'group'], false);
-      await this.fire(tx, ticket, run ?? (await this.startRun(tx, ticket, policy)), { index, metric, reason, told: ticket.assignment_group_id || ticket.assignee_id ? told : [] });
+      const told = (await resolve(tx, ticket, percent === 100 ? ['assignee', 'group'] : [ticket.assignee_id ? 'assignee' : 'group'], { ignoreAbsence: true, firstLine: false })).map((p) => p.id);
+      await this.fire(tx, ticket, run ?? (await this.startRun(tx, ticket, policy)), { index, metric, reason, told });
     });
   }
 
@@ -155,15 +156,15 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
         throw new BadRequestException('Only an administrator can move a restricted ticket to another group');
       }
 
-      const targets: Target[] = input.path === 'expert' ? ['next_group'] : ['assignee_manager', 'role:change_manager'];
+      const targets: Target[] = input.path === 'expert' ? ['next_group_on_call'] : ['assignee_manager', 'role:change_manager'];
       const run = (await this.openRun(tx, ticket)) ?? (await this.startRun(tx, ticket, (await this.policyFor(tx, ticket)) ?? MANUAL_POLICY));
-      const recipients = (await this.recipients(tx, ticket, targets, run.policy.fallback)).filter((id) => id !== actor.id);
-      if (recipients.length === 0) throw new ConflictException('There is nobody to escalate to. Ask an administrator to complete the escalation settings.');
+      const people = await this.peopleExcept(tx, ticket, targets, run.policy.fallback, actor.id);
+      if (people.length === 0) throw new ConflictException('There is nobody to escalate to. Ask an administrator to complete the escalation settings.');
 
       const moved = input.transfer ? await this.transfer(tx, ticket) : '';
       const summary = `Escalated ${input.path === 'expert' ? 'for expert help' : 'to management'}${moved}`;
-      await this.record(tx, run, ticket, 'manual', `manual:${randomUUID()}`, summary, { note: input.reason, actorId: actor.id, recipients });
-      await this.announce(tx, ticket, run.level + 1, recipients, summary, input.reason, actor.id);
+      await this.record(tx, run, ticket, 'manual', `manual:${randomUUID()}`, summary, { note: input.reason, actorId: actor.id, people });
+      await this.announce(tx, ticket, run.level + 1, people.map((p) => p.id), summary, input.reason, actor.id);
       // Keep a step that is already counting down; otherwise remind the fallback if nobody reacts.
       const waiting = run.status === 'active' && run.next_step_at !== null;
       await tx.query(
@@ -210,10 +211,11 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
     const keep = pending && (!next || (run.next_step as number) >= next.index);
     const key = f.index === REMINDER ? `reminder:${run.level}` : `step:${f.index}:${f.metric}`;
 
-    const recipients = await this.recipients(tx, ticket, step.notify, run.policy.fallback);
+    const { people } = await recipients(tx, ticket, step.notify, run.policy.fallback);
+    if (people.length === 0) this.logger.error('Escalation reached nobody, and its fallback is empty', undefined, { ticketId: ticket.id });
     // Moving a restricted ticket would open it to another group, so only a person may decide that.
     const moved = step.transfer && ticket.next_group_id && !ticket.restricted ? await this.transfer(tx, ticket) : '';
-    const fired = await this.record(tx, run, ticket, f.index === REMINDER ? 'reminder' : 'step', key, `${f.reason}${moved}`, { recipients });
+    const fired = await this.record(tx, run, ticket, f.index === REMINDER ? 'reminder' : 'step', key, `${f.reason}${moved}`, { people });
     if (!fired) {
       // Already fired (a repeated event, or a step reached again after acknowledging): only move on.
       if (run.next_step === f.index) await this.schedule(tx, run, next?.index ?? null, nextAt);
@@ -225,7 +227,7 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
         WHERE id = $1`,
       keep ? [run.id, run.metric, run.next_step, run.next_step_at] : [run.id, f.metric || run.metric, next?.index ?? null, nextAt],
     );
-    const fresh = recipients.filter((id) => !f.told.includes(id));
+    const fresh = people.map((p) => p.id).filter((id) => !f.told.includes(id));
     await this.announce(tx, ticket, run.level + 1, fresh, `${f.reason}${moved}`, null, null);
     this.metrics.escalations.inc({ kind: f.index === REMINDER ? 'reminder' : 'step' });
   }
@@ -239,12 +241,12 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /** Returns false when this step was already recorded. */
-  private async record(tx: PoolClient, run: Run, ticket: TicketRow, kind: string, key: string, summary: string, x: { note?: string | null; actorId?: string | null; recipients?: string[] } = {}) {
+  private async record(tx: PoolClient, run: Run, ticket: TicketRow, kind: string, key: string, summary: string, x: { note?: string | null; actorId?: string | null; people?: Person[] } = {}) {
     const { rowCount } = await tx.query(
-      `INSERT INTO escalation_event (tenant_id, run_id, ticket_id, kind, step_key, summary, note, actor_id, recipients)
-       VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+      `INSERT INTO escalation_event (tenant_id, run_id, ticket_id, kind, step_key, summary, note, actor_id, recipients, people)
+       VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
        ON CONFLICT (tenant_id, run_id, step_key) DO NOTHING`,
-      [run.id, ticket.id, kind, key, summary, x.note ?? null, x.actorId ?? null, x.recipients ?? []],
+      [run.id, ticket.id, kind, key, summary, x.note ?? null, x.actorId ?? null, (x.people ?? []).map((p) => p.id), x.people?.length ? JSON.stringify(x.people.map(({ id, why }) => ({ id, why }))) : null],
     );
     return rowCount === 1;
   }
@@ -269,45 +271,19 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
     return `. Moved to ${ticket.next_group_name}`;
   }
 
-  private async recipients(tx: PoolClient, ticket: TicketRow, targets: Target[], fallback: Target[]): Promise<string[]> {
-    const found = await this.resolve(tx, ticket, targets, true);
-    if (found.length) return found;
-    for (const f of fallback) {
-      const ids = await this.resolve(tx, ticket, [f], true);
-      if (ids.length) return ids;
-    }
-    this.logger.error('Escalation reached nobody, and its fallback is empty', undefined, { ticketId: ticket.id });
-    return [];
-  }
-
-  /** Turns relationships into the active people they mean right now. */
-  private async resolve(tx: PoolClient, ticket: TicketRow, targets: Target[], firstLine: boolean): Promise<string[]> {
-    const roles = targets.filter((t) => t.startsWith('role:')).map((t) => t.slice(5));
-    const { rows } = await tx.query(
-      `WITH first_line AS (
-         SELECT id FROM assignment_group g WHERE g.tenant_id = current_setting('app.tenant_id')::uuid
-            AND EXISTS (SELECT 1 FROM group_member m WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id)
-          ORDER BY tier, name LIMIT 1),
-       groups AS (
-         SELECT $2::uuid AS id WHERE 'group' = ANY($1) AND $2::uuid IS NOT NULL
-         UNION SELECT id FROM first_line WHERE 'group' = ANY($1) AND $2::uuid IS NULL AND $6
-         UNION SELECT $3::uuid WHERE 'next_group' = ANY($1) AND $3::uuid IS NOT NULL)
-       SELECT u.id FROM app_user u
-        WHERE u.tenant_id = current_setting('app.tenant_id')::uuid AND u.active
-          AND (   (u.id = $4::uuid AND 'assignee' = ANY($1))
-               OR u.roles::text[] && $5::text[]
-               OR u.id IN (SELECT m.user_id FROM group_member m JOIN groups ON groups.id = m.group_id WHERE m.tenant_id = u.tenant_id)
-               OR ('assignee_manager' = ANY($1) AND u.id = (SELECT a.manager_id FROM app_user a WHERE a.tenant_id = u.tenant_id AND a.id = $4::uuid)))
-        ORDER BY u.id`,
-      [targets, ticket.assignment_group_id, ticket.next_group_id, ticket.assignee_id, roles, firstLine],
-    );
-    return rows.map((r) => r.id);
+  /** For manual escalation: never "alert" the person who is asking. If they are the only one found, use the fallback. */
+  private async peopleExcept(tx: PoolClient, ticket: TicketRow, targets: Target[], fallback: Target[], actorId: string): Promise<Person[]> {
+    const others = (p: Person[]) => p.filter((x) => x.id !== actorId);
+    const first = others((await recipients(tx, ticket, targets, fallback)).people);
+    if (first.length) return first;
+    return others((await recipients(tx, ticket, fallback, fallback)).people);
   }
 
   private async lockTicket(tx: PoolClient, id: string): Promise<TicketRow | null> {
     const { rows } = await tx.query(
       `SELECT t.id, t.number, t.type::text AS type, t.status, t.priority, t.impact, t.urgency, t.category, t.channel, t.assignee_id, t.assignment_group_id,
-              t.sensitivity = 'restricted' AS restricted, n.id AS next_group_id, n.name AS next_group_name
+              t.sensitivity = 'restricted' AS restricted, n.id AS next_group_id, n.name AS next_group_name,
+              ARRAY(SELECT c.ci_id FROM ticket_ci c WHERE c.tenant_id = t.tenant_id AND c.ticket_id = t.id) AS service_ids
          FROM ticket t
          LEFT JOIN assignment_group g ON g.tenant_id = t.tenant_id AND g.id = t.assignment_group_id
          LEFT JOIN assignment_group n ON n.tenant_id = g.tenant_id AND n.id = g.escalation_group_id
@@ -365,7 +341,8 @@ export class EscalationService implements OnApplicationBootstrap, OnModuleDestro
     );
     const history = await tx.query(
       `SELECT e.id, e.kind, e.summary, e.note, e.created_at AS at, a.display_name AS actor,
-              ARRAY(SELECT u.display_name FROM app_user u WHERE u.tenant_id = e.tenant_id AND u.id = ANY(e.recipients) ORDER BY 1) AS recipients
+              ARRAY(SELECT u.display_name || COALESCE(' (' || (SELECT p ->> 'why' FROM jsonb_array_elements(e.people) p WHERE p ->> 'id' = u.id::text LIMIT 1) || ')', '')
+                      FROM app_user u WHERE u.tenant_id = e.tenant_id AND u.id = ANY(e.recipients) ORDER BY u.display_name) AS recipients
          FROM escalation_event e LEFT JOIN app_user a ON a.tenant_id = e.tenant_id AND a.id = e.actor_id
         WHERE e.ticket_id = $1 AND e.tenant_id = current_setting('app.tenant_id')::uuid ORDER BY e.created_at DESC LIMIT 100`,
       [ticketId],

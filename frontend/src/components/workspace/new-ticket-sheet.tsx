@@ -31,7 +31,7 @@ const URGENCY = [
 const selectClass =
   'flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
-const EMPTY = { type: 'incident' as TicketType, title: '', description: '', impact: 3, urgency: 3, categoryId: '', assignmentGroupId: '' };
+const EMPTY = { type: 'incident' as TicketType, title: '', description: '', impact: 3, urgency: 3, categoryId: '', assignmentGroupId: '', serviceId: '' };
 
 export function NewTicketSheet({
   open,
@@ -43,7 +43,7 @@ export function NewTicketSheet({
   onCreated: (ticket: Ticket) => void;
 }) {
   const [form, setForm] = useState(EMPTY);
-  const [options, setOptions] = useState<TicketFormOptions>({ categories: [], groups: [] });
+  const [options, setOptions] = useState<TicketFormOptions>({ categories: [], groups: [], services: [] });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +51,7 @@ export function NewTicketSheet({
     if (!open) return;
     setForm(EMPTY);
     setError(null);
-    ticketsApi.options().then(setOptions).catch(() => setOptions({ categories: [], groups: [] }));
+    ticketsApi.options().then(setOptions).catch(() => setOptions({ categories: [], groups: [], services: [] }));
   }, [open]);
 
   const set = <K extends keyof typeof EMPTY>(key: K, value: (typeof EMPTY)[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -72,6 +72,7 @@ export function NewTicketSheet({
       urgency: form.urgency as 1 | 2 | 3,
       categoryId: form.categoryId || undefined,
       assignmentGroupId: form.assignmentGroupId || undefined,
+      serviceId: form.serviceId || undefined,
     };
     try {
       onCreated(await ticketsApi.create(input));
@@ -135,6 +136,17 @@ export function NewTicketSheet({
                 ))}
               </select>
             </div>
+            {options.services.length > 0 && (
+              <div className="space-y-1.5">
+                <Label htmlFor="nt-service">Affected service</Label>
+                <select id="nt-service" className={selectClass} value={form.serviceId} onChange={(e) => set('serviceId', e.target.value)}>
+                  <option value="">None or not known</option>
+                  {options.services.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {options.groups.length > 0 && (
               <div className="space-y-1.5">
                 <Label htmlFor="nt-group">Assignment group</Label>
