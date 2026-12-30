@@ -13,7 +13,7 @@ IT service management: tickets, SLAs, escalation, on-call rotas and a full audit
 ## Built with
 
 - **Backend**: NestJS + PostgreSQL 16 + Redis + BullMQ
-- **Frontend**: Next.js 14 + React 18 + Tailwind CSS + Radix UI + @dnd-kit
+- **Frontend**: Next.js 16 + React 19 + Tailwind CSS + Radix UI + @dnd-kit
 - **Database**: PostgreSQL 16 with pgvector, pgcrypto, btree_gist, pg_trgm
 - **Monitoring**: Prometheus + Alertmanager + Grafana + Loki
 - **Sign-in**: email and password with rotating tokens; OIDC tokens through the API
@@ -42,7 +42,7 @@ itsm-platform/
 │   │   ├── common/                     # Logging, metrics, exception filter, interceptors
 │   │   └── ...
 │   └── Dockerfile
-├── frontend/                           # Next.js 14 Application
+├── frontend/                           # Next.js Application
 │   ├── src/
 │   │   ├── app/                        # Pages: workspace, dashboard, on-call, admin
 │   │   ├── components/                 # UI primitives (Radix) + workspace components

@@ -1,6 +1,6 @@
 {
-  "name": "ITSM Platform (Node.js 20)",
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:20",
+  "name": "ITSM Platform (Node.js 24)",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:24",
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },

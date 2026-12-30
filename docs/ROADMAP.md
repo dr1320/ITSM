@@ -40,7 +40,6 @@ Checked against the code on 30 December 2026. An item counts as done only if som
 
 1. **Everyday ticket gaps.** Assigning to a person, finding resolved tickets, attachments, a simpler page for requesters.
 2. **Knowledge base and service catalog**, joined into a self-service portal.
-3. **Package upgrades** that close the known vulnerabilities (NestJS, Next.js and others).
-4. **Changes and assets**: planning screens, calendar, service map.
-5. **Automation, AI helpers and reports.**
-6. **Platform:** two-step sign-in, deny by default in the policy engine, KMS, real restore tests, tracing, single sign-on button.
+3. **Changes and assets**: planning screens, calendar, service map.
+4. **Automation, AI helpers and reports.**
+5. **Platform:** two-step sign-in, deny by default in the policy engine, KMS, real restore tests, tracing, single sign-on button.

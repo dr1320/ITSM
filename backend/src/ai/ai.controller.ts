@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Query, Param, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus, Delete, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Param, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus, Delete, NotFoundException, ForbiddenException, BadRequestException, createParamDecorator, ExecutionContext } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { IsIn, IsObject, IsOptional, IsString, IsNotEmpty, IsNumber, IsBoolean, IsDefined, Min, Max } from 'class-validator';
@@ -202,6 +202,15 @@ class ExecuteDrillDto {
   confirmProduction?: boolean;
 }
 
+/**
+ * The rest of a wildcard route as "db/password". Express gives it in pieces. Read here and
+ * not with @Param, because the global validation would first turn the pieces into "db,password".
+ */
+const WildcardPath = createParamDecorator((_: unknown, ctx: ExecutionContext): string => {
+  const { path } = ctx.switchToHttp().getRequest().params as { path: string | string[] };
+  return Array.isArray(path) ? path.join('/') : path;
+});
+
 /** Tenant and user always come from the caller's token. */
 @ApiTags('ai')
 @ApiBearerAuth()
@@ -374,9 +383,9 @@ export class AiController {
     return keys.map((k) => (k.startsWith(base) ? k.slice(base.length) : k));
   }
 
-  @Get('secrets/:path(*)')
+  @Get('secrets/*path')
   @Permissions('admin:settings')
-  async getSecret(@Param('path') path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
+  async getSecret(@WildcardPath() path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
     const value = await this.secretsManagerService.getSecret(
       this.tenantSecretPath(user, path),
       this.resolveSecretBackend(backend),
@@ -398,10 +407,10 @@ export class AiController {
     return { ok: true };
   }
 
-  @Delete('secrets/:path(*)')
+  @Delete('secrets/*path')
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
-  async deleteSecret(@Param('path') path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
+  async deleteSecret(@WildcardPath() path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
     await this.secretsManagerService.deleteSecret(
       this.tenantSecretPath(user, path),
       this.resolveSecretBackend(backend),
@@ -409,10 +418,10 @@ export class AiController {
     return { ok: true };
   }
 
-  @Post('secrets/:path(*)/rotate')
+  @Post('secrets/*path/rotate')
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
-  async rotateSecret(@Param('path') path: string, @Body() body: RotateSecretDto, @Query('backend') backend: string, @CurrentUser() user: User) {
+  async rotateSecret(@WildcardPath() path: string, @Body() body: RotateSecretDto, @Query('backend') backend: string, @CurrentUser() user: User) {
     const generator = this.buildSecretGenerator(body.generator);
     const meta = await this.secretsManagerService.rotateSecret(
       this.tenantSecretPath(user, path),

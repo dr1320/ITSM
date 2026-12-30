@@ -186,9 +186,10 @@ Do not rely on these yet:
 | Audit archive | The default is an ordinary folder, which an administrator of the server can change. The S3 option needs Object Lock switched on for the bucket to be really write-once |
 | Tracing | Tempo runs, but the application does not send traces |
 | AI helpers | Summaries, duplicate detection, risk scores and draft replies exist as tested code but are not connected to any screen |
-| Dependencies | `npm audit` reports known vulnerabilities in some packages. Fixing them needs major upgrades of NestJS and Next.js |
 
 ## Develop and test
+
+You need Node.js 24. Before a release, run `npm audit` in `backend` and `frontend`: both reported no known vulnerabilities on 30 December 2026.
 
 ```bash
 docker compose up -d postgres redis
@@ -206,8 +207,8 @@ npm run test:int                        # tenant isolation; needs a migrated dat
 Without Node.js on the computer:
 
 ```bash
-docker run --rm -v "${PWD}/backend:/src:ro" -w /work node:20-alpine sh -c \
-  "cp -r /src/package.json /src/package-lock.json /src/tsconfig.json /src/tsconfig.eslint.json /src/.eslintrc.js /src/nest-cli.json /src/src /work/ && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm test && npm run build"
+docker run --rm -v "${PWD}/backend:/src:ro" -w /work node:24-alpine sh -c \
+  "cp -r /src/package.json /src/package-lock.json /src/tsconfig.json /src/tsconfig.eslint.json /src/eslint.config.js /src/nest-cli.json /src/src /work/ && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm test && npm run build"
 ```
 
 **CI** runs on every push: lint, types, tests, builds, migrations with isolation tests, alert rules and a security scan. The scan reports its findings under *Security > Code scanning* and does not fail the build. **CD** publishes `ghcr.io/dr1320/itsm-backend` and `itsm-frontend` from `main`. It deploys to Kubernetes only if the repository variable `ENABLE_K8S_DEPLOY` is `true` and a `KUBECONFIG` secret exists. Manifests are in `k8s/`.
