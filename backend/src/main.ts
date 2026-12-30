@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { AllExceptionsFilter } from './common/exception/all-exceptions.filter';
@@ -31,10 +32,15 @@ function validateSecurityEnv() {
 
 async function bootstrap() {
   validateSecurityEnv();
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
   const logger = await app.resolve(LoggerService);
   app.useLogger(logger);
   app.enableShutdownHooks();
+
+  // Rate limits count visitors by address. Requests arrive through a proxy (nginx in the frontend
+  // image), so take the address it reports, or everyone would share one limit.
+  const hops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+  app.set('trust proxy', Number.isInteger(hops) && hops >= 0 ? hops : 1);
 
   // First in the chain, so every response is counted, whatever produced it.
   app.use(httpMetrics(app.get(MetricsService)));

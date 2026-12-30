@@ -15,6 +15,7 @@ import { NotificationModule } from './notification/notification.module';
 import { TenantModule } from './tenant/tenant.module';
 import { EventsModule } from './events/events.module';
 import { AdminModule } from './admin/admin.module';
+import { ApprovalsModule } from './approvals/approvals.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { AdminModule } from './admin/admin.module';
     NotificationModule,
     TenantModule,
     AdminModule,
+    ApprovalsModule,
     EventsModule,
   ],
 })

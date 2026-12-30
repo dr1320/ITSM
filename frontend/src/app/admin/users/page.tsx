@@ -1,14 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, Users } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Search, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { adminApi } from '@/lib/api';
-import type { AdminUser } from '@/lib/types';
+import { GroupsCard } from '@/components/admin/groups-card';
+import { UserSheet } from '@/components/admin/user-sheet';
+import { adminApi, usersApi } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { AdminUser, Group, ROLE_LABEL } from '@/lib/types';
 
 const ROLE_OPTIONS = [
   { value: '', label: 'All roles' },
@@ -34,6 +37,12 @@ export default function AdminUsersPage() {
   const [q, setQ] = useState('');
   const [role, setRole] = useState('');
   const [active, setActive] = useState('');
+  const { user: me } = useAuth();
+  const [everyone, setEveryone] = useState<AdminUser[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [editing, setEditing] = useState<AdminUser | 'new' | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [password, setPassword] = useState<{ name: string; value: string } | null>(null);
 
   const load = useCallback(async (query: { q: string; role: string; active: string }) => {
     setLoading(true);
@@ -47,6 +56,15 @@ export default function AdminUsersPage() {
     }
   }, []);
 
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'That did not work');
+  const loadLists = useCallback(async () => {
+    setEveryone(await adminApi.users({ limit: 500 }));
+    setGroups(await usersApi.groups());
+  }, []);
+  useEffect(() => {
+    loadLists().catch(fail);
+  }, [loadLists]);
+
   useEffect(() => {
     const timer = setTimeout(() => void load({ q, role, active }), 250);
     return () => clearTimeout(timer);
@@ -54,27 +72,38 @@ export default function AdminUsersPage() {
 
   const counts = useMemo(() => {
     const byRole: Record<string, number> = {};
-    for (const user of users) {
+    for (const user of everyone) {
       for (const r of user.roles) byRole[r] = (byRole[r] ?? 0) + 1;
     }
     return byRole;
-  }, [users]);
+  }, [everyone]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Users &amp; Roles</h1>
-          <p className="text-sm text-muted-foreground">Read-only directory of accounts in the current tenant.</p>
+          <p className="text-sm text-muted-foreground">Who can sign in, what they may do, and which support groups they belong to.</p>
         </div>
+        <div className="flex gap-2">
+        <Button size="sm" onClick={() => { setMessage(null); setEditing('new'); }} className="gap-1.5"><Plus className="h-4 w-4" /> Add a person</Button>
         <Button variant="outline" size="sm" onClick={() => void load({ q, role, active })} disabled={loading} className="gap-1.5">
           <RefreshCw className={loading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} /> Refresh
         </Button>
+        </div>
       </header>
 
       {error && (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {error}
+        </div>
+      )}
+
+      {message && <div role="status" className="rounded-lg border border-green-600/30 bg-green-600/10 px-4 py-3 text-sm">{message}</div>}
+      {password && (
+        <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          <p>Temporary password for <strong className="font-medium">{password.name}</strong>. It is shown only now: pass it on by phone or in person, not by email.</p>
+          <p className="flex flex-wrap items-center gap-3"><code className="select-all rounded bg-background px-2 py-1 text-base">{password.value}</code><Button size="sm" variant="outline" onClick={() => setPassword(null)}>Done</Button></p>
         </div>
       )}
 
@@ -137,13 +166,14 @@ export default function AdminUsersPage() {
                 <TableHead>Roles</TableHead>
                 <TableHead>Groups</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
+                <TableHead>Last sign-in</TableHead>
+                <TableHead><span className="sr-only">Edit</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {users.length === 0 && !loading ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
                     No users match these filters.
                   </TableCell>
                 </TableRow>
@@ -158,7 +188,7 @@ export default function AdminUsersPage() {
                       <div className="flex flex-wrap gap-1">
                         {user.roles.map((r) => (
                           <Badge key={r} variant={r === 'tenant_admin' ? 'default' : 'secondary'}>
-                            {r}
+                            {ROLE_LABEL[r] ?? r}
                           </Badge>
                         ))}
                       </div>
@@ -178,11 +208,16 @@ export default function AdminUsersPage() {
                     </TableCell>
                     <TableCell>
                       <Badge variant={user.active ? 'secondary' : 'destructive'}>
-                        {user.active ? 'Active' : 'Inactive'}
+                        {!user.active ? 'Inactive' : user.locked ? 'Locked' : 'Active'}
                       </Badge>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                      {new Date(user.createdAt).toLocaleDateString()}
+                      {user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString() : user.mustChangePassword ? 'Not yet' : '—'}
+                    </TableCell>
+                    <TableCell>
+                      {user.attributes?.kind !== 'system' && (
+                        <Button size="icon" variant="ghost" aria-label={`Edit ${user.displayName}`} onClick={() => { setMessage(null); setEditing(user); }}><Pencil className="h-4 w-4" /></Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))
@@ -192,6 +227,26 @@ export default function AdminUsersPage() {
         </CardContent>
       </Card>
 
+      <GroupsCard groups={groups} onChange={(g) => { setGroups(g); setError(null); void load({ q, role, active }); }} onError={fail} />
+      {editing && (
+        <UserSheet
+          key={editing === 'new' ? 'new' : editing.id}
+          user={editing === 'new' ? null : editing}
+          self={editing !== 'new' && editing.id === me?.id}
+          people={everyone.filter((p) => p.attributes?.kind !== 'system')}
+          groups={groups}
+          onClose={() => setEditing(null)}
+          onSaved={(text, secret) => {
+            setEditing(null);
+            setError(null);
+            setMessage(text);
+            setPassword(secret ?? null);
+            void load({ q, role, active });
+            loadLists().catch(fail);
+          }}
+        />
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Role reference</CardTitle>
@@ -199,7 +254,7 @@ export default function AdminUsersPage() {
         <CardContent className="grid gap-3 sm:grid-cols-2">
           {ROLE_HELP.map((item) => (
             <div key={item.role} className="rounded-lg border p-3">
-              <Badge variant="secondary">{item.role}</Badge>
+              <Badge variant="secondary">{ROLE_LABEL[item.role]}</Badge>
               <p className="mt-1.5 text-xs text-muted-foreground">{item.summary}</p>
             </div>
           ))}

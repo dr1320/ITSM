@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ticketsApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Activity, STATUS_LABEL, TRANSITIONS, Ticket, TicketStatus } from '@/lib/types';
+import { ApprovalPanel } from './approval-panel';
 import { EscalationPanel } from './escalation-panel';
 import { SlaBadge } from './sla-badge';
 import { PriorityPill } from './ticket-board';
@@ -52,7 +53,7 @@ export function TicketDrawer({
   const [activity, setActivity] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState('');
-  const [internal, setInternal] = useState(true);
+  const [internal, setInternal] = useState(staff);
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +142,7 @@ export function TicketDrawer({
                 })}
               </div>
               <div className="flex flex-wrap gap-2 pt-1">
-                {TRANSITIONS[ticket.status].map((to) => (
+                {staff && TRANSITIONS[ticket.status].map((to) => (
                   <Button key={to} size="sm" variant={to === 'resolved' ? 'default' : 'outline'} onClick={() => onTransition(ticket, to)}>
                     {STATUS_LABEL[to]}
                   </Button>
@@ -169,6 +170,7 @@ export function TicketDrawer({
                   </div>
                 )}
 
+                <ApprovalPanel ticket={ticket} onDecided={onChanged} />
                 {staff && <EscalationPanel ticket={ticket} onMoved={onChanged} />}
 
                 <dl className="grid grid-cols-2 gap-4">
@@ -211,7 +213,7 @@ export function TicketDrawer({
 
             <footer className="space-y-2 border-t px-6 py-3">
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-              <div className="flex flex-wrap items-center gap-1.5">
+              {staff && <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">Quick fill:</span>
                 {QUICK_MACROS.map((m) => (
                   <button
@@ -226,19 +228,19 @@ export function TicketDrawer({
                     {m.label}
                   </button>
                 ))}
-              </div>
+              </div>}
               <Textarea
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder={internal ? 'Add a work note (not visible to the requester)' : 'Reply to the requester'}
+                placeholder={internal ? 'Add a work note (not visible to the requester)' : staff ? 'Reply to the requester' : 'Write a reply'}
                 rows={3}
                 className={cn(internal && 'border-amber-300 bg-amber-50/50 dark:bg-amber-950/20')}
               />
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-2 text-sm">
+                {staff ? <label className="flex items-center gap-2 text-sm">
                   <Switch checked={internal} onCheckedChange={setInternal} />
                   Internal work note
-                </label>
+                </label> : <span />}
                 <Button size="sm" disabled={sending || !draft.trim()} onClick={send}>
                   {sending ? 'Posting…' : internal ? 'Add note' : 'Send reply'}
                 </Button>

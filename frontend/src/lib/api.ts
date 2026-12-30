@@ -1,5 +1,9 @@
 import type {
   DeadlinePreview,
+  Group,
+  MyApprovals,
+  TicketApprovals,
+  UserInput,
   EscalationPreview,
   WorkingCalendar,
   WorkingHours,
@@ -41,6 +45,8 @@ export class ApiError extends Error {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 const STORAGE_KEY = 'itsm.auth';
+/** Fired on window when the session has ended and cannot be renewed. */
+export const SIGNED_OUT = 'itsm:signed-out';
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
@@ -119,6 +125,7 @@ async function request<T>(path: string, init?: RequestInit, options?: { skipAuth
       setTokens(refreshed.accessToken, refreshed.refreshToken);
     } catch {
       clearTokens();
+      window.dispatchEvent(new Event(SIGNED_OUT));
       throw new ApiError(401, 'Session expired. Please log in again.');
     }
     return request<T>(path, init, { ...options, retried: true });
@@ -177,6 +184,9 @@ export const authApi = {
     request<{ message: string }>('/auth/logout/all', { method: 'POST' }),
 
   me: () => request<User>('/auth/me'),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<AuthTokens>('/auth/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
 };
 
 // ========== Tickets ==========
@@ -411,4 +421,27 @@ export const workingHoursApi = {
   previewPolicy: (id: string, calendarId: string) =>
     request<DeadlinePreview>(`/admin/working-hours/policies/${id}/preview`, { method: 'POST', body: JSON.stringify({ calendarId }) }),
   setPolicy: (id: string, calendarId: string) => request<WorkingHours>(`/admin/working-hours/policies/${id}`, { method: 'PUT', body: JSON.stringify({ calendarId }) }),
+};
+
+const send = <T,>(method: string, path: string, body?: unknown) => request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const usersApi = {
+  create: (body: UserInput) => send<{ id: string; temporaryPassword: string }>('POST', '/admin/users', body),
+  update: (id: string, body: UserInput & { active: boolean; updatedAt: string }) => send<{ openTickets: number }>('PUT', `/admin/users/${id}`, body),
+  resetPassword: (id: string) => send<{ temporaryPassword: string }>('POST', `/admin/users/${id}/reset-password`),
+  groups: () => request<Group[]>('/admin/groups'),
+  createGroup: ({ name, tier }: { name: string; tier: number }) => send<Group[]>('POST', '/admin/groups', { name, tier }),
+  updateGroup: (id: string, { name, tier }: { name: string; tier: number }) => send<Group[]>('PUT', `/admin/groups/${id}`, { name, tier }),
+  removeGroup: (id: string) => send<Group[]>('DELETE', `/admin/groups/${id}`),
+};
+
+/** Fired on window after a decision, so that counters refresh. */
+export const APPROVALS_CHANGED = 'itsm:approvals-changed';
+
+export const approvalsApi = {
+  mine: () => request<MyApprovals>('/approvals'),
+  forTicket: (ticketId: string) => request<TicketApprovals>(`/tickets/${ticketId}/approvals`),
+  decide: (id: string, decision: 'approved' | 'rejected', comment: string) =>
+    send<TicketApprovals>('POST', `/approvals/${id}/decision`, { decision, comment: comment.trim() || undefined }).finally(() => window.dispatchEvent(new Event(APPROVALS_CHANGED))),
+  askAgain: (ticketId: string, note: string) => send<TicketApprovals>('POST', `/tickets/${ticketId}/approvals`, { note: note.trim() }),
 };

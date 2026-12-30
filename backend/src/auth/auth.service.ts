@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, Inject } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException, Inject } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
@@ -6,6 +6,13 @@ import * as crypto from 'crypto';
 import { LoggerService } from '../common/logging/logger.service';
 import { Pool, PoolClient } from 'pg';
 import { Database } from '../tickets/database.module';
+import { BCRYPT_ROUNDS, passwordProblem } from './password';
+
+/** Wrong passwords in a row before an account is locked, and for how long. */
+const MAX_FAILED = 10;
+const LOCK_MINUTES = 15;
+/** Compared against when there is no such account, so that both answers take equally long. */
+const NO_ACCOUNT_HASH = bcrypt.hashSync('no such account', BCRYPT_ROUNDS);
 
 export interface User {
   id: string;
@@ -15,6 +22,8 @@ export interface User {
   roles: string[];
   groups: string[];
   avatarUrl?: string;
+  /** Signed in with a temporary password: nothing else works until it is changed. */
+  mustChangePassword?: boolean;
 }
 
 export interface TokenPayload {
@@ -39,7 +48,7 @@ export interface AuthTokens {
  * so it is cast to text[] here. Groups come back as uuid[].
  */
 const USER_SELECT = `
-  SELECT u.id, u.tenant_id, u.email, u.display_name, u.password_hash,
+  SELECT u.id, u.tenant_id, u.email, u.display_name, u.password_hash, u.must_change_password,
          u.roles::text[] AS roles,
          COALESCE(array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL), '{}') AS groups
     FROM app_user u
@@ -76,7 +85,8 @@ export class AuthService {
       );
 
       if (result.rows.length === 0) {
-        this.logger.warn('Login attempt for non-existent user', { email });
+        this.logger.warn('Login attempt for non-existent user');
+        await bcrypt.compare(password, NO_ACCOUNT_HASH);
         return null;
       }
 
@@ -87,6 +97,12 @@ export class AuthService {
         return null;
       }
       const isValid = await bcrypt.compare(password, user.password_hash);
+      const { rows } = await tx.query('SELECT locked_until > now() AS locked FROM user_login_state WHERE tenant_id = $1 AND user_id = $2', [user.tenant_id, user.id]);
+      if (rows[0]?.locked) {
+        this.logger.warn('Login attempt on a locked account', { userId: user.id });
+        return null;
+      }
+      await this.recordLogin(tx, user, isValid);
       if (!isValid) {
         this.logger.warn('Invalid password attempt', { userId: user.id });
         return null;
@@ -94,6 +110,41 @@ export class AuthService {
 
       return this.mapUser(user);
     });
+  }
+
+  private async recordLogin(tx: PoolClient, user: { id: string; tenant_id: string }, ok: boolean) {
+    if (ok) {
+      await tx.query(
+        `INSERT INTO user_login_state (tenant_id, user_id, last_login_at) VALUES ($1, $2, now())
+         ON CONFLICT (tenant_id, user_id) DO UPDATE SET failed_count = 0, locked_until = NULL, last_login_at = now()`,
+        [user.tenant_id, user.id],
+      );
+      return;
+    }
+    await tx.query(
+      `INSERT INTO user_login_state AS s (tenant_id, user_id, failed_count) VALUES ($1, $2, 1)
+       ON CONFLICT (tenant_id, user_id) DO UPDATE SET
+         failed_count = CASE WHEN s.failed_count + 1 >= $3 THEN 0 ELSE s.failed_count + 1 END,
+         locked_until = CASE WHEN s.failed_count + 1 >= $3 THEN now() + make_interval(mins => $4) END`,
+      [user.tenant_id, user.id, MAX_FAILED, LOCK_MINUTES],
+    );
+  }
+
+  /** Changes the caller's own password and ends their other sessions. */
+  async changePassword(user: User, current: string, next: string): Promise<AuthTokens> {
+    // Goes through the normal check, so guessing here also locks the account.
+    if (!(await this.validateUser(user.email, current))) throw new BadRequestException('The current password is not right');
+    if (current === next) throw new BadRequestException('Choose a password you are not using now');
+    const problem = passwordProblem(next, { email: user.email, name: user.name });
+    if (problem) throw new BadRequestException(problem);
+    const hash = await bcrypt.hash(next, BCRYPT_ROUNDS);
+    await this.db.withTenant(
+      user.tenantId,
+      (tx) => tx.query('UPDATE app_user SET password_hash = $2, must_change_password = false, updated_at = now() WHERE tenant_id = $3 AND id = $1', [user.id, hash, user.tenantId]),
+      { actorId: user.id, roles: user.roles },
+    );
+    await this.revokeAllUserTokens(user.id);
+    return this.generateTokens({ ...user, mustChangePassword: false });
   }
 
   async validateOidcUser(claims: Record<string, unknown>): Promise<User> {
@@ -235,6 +286,7 @@ export class AuthService {
       roles: row.roles || [],
       groups: row.groups || [],
       avatarUrl: row.avatar_url ?? undefined,
+      mustChangePassword: row.must_change_password === true,
     };
   }
 }

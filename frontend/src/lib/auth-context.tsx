@@ -1,8 +1,9 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import type { User, AuthTokens } from './types';
-import { authApi, clearTokens, getAccessToken, getRefreshToken, setTokens } from './api';
+import { SIGNED_OUT, authApi, clearTokens, getAccessToken, getRefreshToken, setTokens } from './api';
 
 interface AuthContextType {
   user: User | null;
@@ -12,6 +13,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   oidcLogin: (idToken: string) => Promise<void>;
   logout: () => Promise<void>;
+  changePassword: (current: string, next: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -21,6 +23,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [tokens, setTokensState] = useState<AuthTokens | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const pathname = usePathname();
+  const router = useRouter();
+
+  // The session ended on the server: forget it, so that every page goes to the sign-in form.
+  useEffect(() => {
+    const ended = () => {
+      setTokensState(null);
+      setUser(null);
+    };
+    window.addEventListener(SIGNED_OUT, ended);
+    return () => window.removeEventListener(SIGNED_OUT, ended);
+  }, []);
+
+  // With a temporary password the server refuses everything else.
+  const mustChange = !!user?.mustChangePassword;
+  useEffect(() => {
+    if (mustChange && pathname !== '/account') router.replace('/account');
+  }, [mustChange, pathname, router]);
 
   // Restore a saved session once, then validate it against the server.
   useEffect(() => {
@@ -68,6 +88,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [startSession],
   );
 
+  const changePassword = useCallback(
+    async (current: string, next: string) => startSession(await authApi.changePassword(current, next)),
+    [startSession],
+  );
+
   const refresh = useCallback(async () => {
     const data = await authApi.refresh();
     setTokens(data.accessToken, data.refreshToken);
@@ -94,10 +119,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     login,
     oidcLogin,
     logout,
+    changePassword,
     refresh,
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{mustChange && pathname !== '/account' ? null : children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

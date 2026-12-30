@@ -28,6 +28,11 @@ export interface AdminUserRow {
   displayName: string;
   roles: string[];
   groups: string[];
+  groupIds: string[];
+  managerId: string | null;
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  locked: boolean;
   active: boolean;
   department: string | null;
   timezone: string;
@@ -85,15 +90,21 @@ export class AdminService {
                   u.attributes,
                   u.created_at AS "createdAt",
                   u.updated_at AS "updatedAt",
-                  COALESCE(array_agg(g.name ORDER BY g.name) FILTER (WHERE g.id IS NOT NULL), '{}') AS groups
+                  COALESCE(array_agg(g.name ORDER BY g.name) FILTER (WHERE g.id IS NOT NULL), '{}') AS groups,
+                  COALESCE(array_agg(g.id ORDER BY g.name) FILTER (WHERE g.id IS NOT NULL), '{}') AS "groupIds",
+                  u.manager_id AS "managerId",
+                  u.must_change_password AS "mustChangePassword",
+                  s.last_login_at AS "lastLoginAt",
+                  COALESCE(s.locked_until > now(), false) AS locked
              FROM app_user u
              LEFT JOIN group_member gm ON gm.tenant_id = u.tenant_id AND gm.user_id = u.id
              LEFT JOIN assignment_group g ON g.tenant_id = gm.tenant_id AND g.id = gm.group_id
+             LEFT JOIN user_login_state s ON s.tenant_id = u.tenant_id AND s.user_id = u.id
             WHERE u.tenant_id = current_setting('app.tenant_id')::uuid
               AND ($1::text IS NULL OR u.email ILIKE '%' || $1 || '%' OR u.display_name ILIKE '%' || $1 || '%')
               AND ($2::text IS NULL OR $2 = ANY(u.roles::text[]))
               AND ($3::boolean IS NULL OR u.active = $3)
-            GROUP BY u.tenant_id, u.id
+            GROUP BY u.tenant_id, u.id, s.last_login_at, s.locked_until
             ORDER BY u.display_name, u.email
             LIMIT $4::int`,
           [q, role, active, limit],

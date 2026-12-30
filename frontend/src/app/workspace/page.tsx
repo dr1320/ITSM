@@ -3,7 +3,7 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KanbanSquare, Keyboard, LayoutDashboard, List, LogOut, Plus, RefreshCw, Search, ShieldAlert, PhoneCall } from 'lucide-react';
+import { ClipboardCheck, KanbanSquare, Keyboard, LayoutDashboard, List, LogOut, Plus, RefreshCw, Search, ShieldAlert, PhoneCall } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -15,7 +15,7 @@ import { TicketList } from '@/components/workspace/ticket-list';
 import { NewTicketSheet } from '@/components/workspace/new-ticket-sheet';
 import { NotificationBell, NOTIFICATIONS_CHANGED } from '@/components/workspace/notification-bell';
 import { slaTone } from '@/components/workspace/sla-badge';
-import { ApiError, authApi, ticketsApi } from '@/lib/api';
+import { APPROVALS_CHANGED, ApiError, approvalsApi, authApi, ticketsApi } from '@/lib/api';
 import { useNow } from '@/lib/use-now';
 import { useAuth } from '@/lib/auth-context';
 import { STATUS_LABEL, Ticket, TicketStatus } from '@/lib/types';
@@ -59,6 +59,7 @@ function AgentWorkspace() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [approvals, setApprovals] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const now = useNow();
 
@@ -77,6 +78,18 @@ function AgentWorkspace() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // How many approvals wait for this person; new ones arrive with a notification.
+  useEffect(() => {
+    const count = () => void approvalsApi.mine().then((a) => setApprovals(a.waiting.filter((x) => x.forMe).length)).catch(() => undefined);
+    count();
+    window.addEventListener(APPROVALS_CHANGED, count);
+    window.addEventListener(NOTIFICATIONS_CHANGED, count);
+    return () => {
+      window.removeEventListener(APPROVALS_CHANGED, count);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, count);
+    };
+  }, []);
 
   // Productivity shortcuts: '/' focus search, 'n' new ticket, 'r' refresh, '?' help, 'Esc' close
   useEffect(() => {
@@ -248,6 +261,12 @@ function AgentWorkspace() {
               <PhoneCall className="h-3.5 w-3.5" aria-hidden /> On call
             </Link>
           )}
+          {(approvals > 0 || user?.roles.some((r) => r === 'change_manager' || r === 'tenant_admin')) && (
+            <Link href="/approvals" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden /> Approvals
+              {approvals > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white">{approvals}</span>}
+            </Link>
+          )}
           {user?.roles.includes('tenant_admin') ? (
             <Link href="/admin" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Admin
@@ -257,14 +276,14 @@ function AgentWorkspace() {
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Audit
             </Link>
           ) : null}
-          <Select value={queue} onValueChange={setQueue}>
+          {user?.roles.some((r) => r !== 'end_user') && <Select value={queue} onValueChange={setQueue}>
             <SelectTrigger className="w-48" aria-label="Queue"><SelectValue /></SelectTrigger>
             <SelectContent>
               {QUEUES.map((q) => (
                 <SelectItem key={q.id} value={q.id}>{q.label}</SelectItem>
               ))}
             </SelectContent>
-          </Select>
+          </Select>}
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
             <Input ref={searchInputRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter (/ to focus)…" className="w-64 pl-8" aria-label="Filter tickets" />
@@ -309,7 +328,7 @@ function AgentWorkspace() {
               </TabsList>
             </Tabs>
             <NotificationBell onOpenTicket={(id) => void openTicket(id)} />
-            <span className="hidden text-sm text-muted-foreground sm:inline">{user?.name}</span>
+            <Link href="/account" className="hidden text-sm text-muted-foreground hover:text-foreground sm:inline" title="My account and password">{user?.name}</Link>
             <Button variant="ghost" size="icon" onClick={() => void logout()} aria-label="Sign out">
               <LogOut className="h-4 w-4" aria-hidden />
             </Button>

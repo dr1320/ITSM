@@ -2,6 +2,7 @@ import { Injectable, Inject, NotFoundException, ConflictException, BadRequestExc
 import { PoolClient } from 'pg';
 import { Database } from './database.module';
 import { SlaService, SlaView, Tx } from '../sla/sla.service';
+import { ApprovalsService, ChangePlan } from '../approvals/approvals.service';
 import { MetricsService } from '../common/metrics/metrics.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -32,6 +33,8 @@ export const VALID_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
 };
 
 export interface NewTicket {
+  /** Changes only. */
+  change?: Partial<ChangePlan>;
   type: 'incident' | 'request' | 'problem' | 'change';
   title: string;
   description?: string;
@@ -133,6 +136,7 @@ export class TicketsService {
     private readonly sla: SlaService,
     private readonly metrics: MetricsService,
     @InjectQueue('ai') private readonly aiQueue: Queue,
+    private readonly approvals: ApprovalsService,
   ) {}
 
   private readonly logger = new LoggerService(TicketsService.name);
@@ -194,7 +198,7 @@ export class TicketsService {
     if (!staff && (input.requesterId && input.requesterId !== actor.id)) {
       throw new BadRequestException('You can only raise tickets for yourself');
     }
-    const routed = staff ? input : { ...input, assignmentGroupId: undefined, assigneeId: undefined, serviceId: undefined, channel: 'portal' as const };
+    const routed = staff ? input : { ...input, change: input.change && { ...input.change, changeType: 'normal' as const }, assignmentGroupId: undefined, assigneeId: undefined, serviceId: undefined, channel: 'portal' as const };
 
     const ticket = await this.run(actor, async (tx) => {
       const status = routed.assigneeId || routed.assignmentGroupId ? 'assigned' : 'new';
@@ -228,6 +232,10 @@ export class TicketsService {
           `INSERT INTO ticket_ci (tenant_id, ticket_id, ci_id) VALUES (current_setting('app.tenant_id')::uuid, $1, $2)`,
           [row.id, routed.serviceId],
         );
+      }
+
+      if (row.type === 'change') {
+        await this.approvals.startChange(tx, actor, { id: row.id, requesterId: routed.requesterId ?? actor.id }, { ...routed.change, changeType: routed.change?.changeType ?? 'normal' });
       }
 
       const policies = await this.sla.policiesFor(asTx(tx), {
@@ -360,6 +368,8 @@ export class TicketsService {
       if (!VALID_TRANSITIONS[from]?.includes(to)) {
         throw new BadRequestException(`Invalid transition from ${from} to ${to}`);
       }
+
+      await this.approvals.onStatusChange(tx, ticketId, to);
 
       // version and updated_at are maintained by the ticket_before_write trigger.
       await tx.query(
@@ -568,7 +578,7 @@ export class TicketsService {
     let where = ' AND t.id = $1';
     if (!isStaff(actor)) {
       params.push(actor.id);
-      where += ' AND t.requester_id = $2';
+      where += ' AND (t.requester_id = $2 OR EXISTS (SELECT 1 FROM approval ap WHERE ap.tenant_id = t.tenant_id AND ap.ticket_id = t.id AND ap.approver_id = $2))';
     }
     const result = await tx.query(`${TICKET_SELECT}${where}`, params);
     if (result.rows.length === 0) throw new NotFoundException('Ticket not found');

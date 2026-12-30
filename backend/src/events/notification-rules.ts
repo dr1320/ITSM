@@ -141,6 +141,28 @@ export function notificationsFor(event: OutboxEvent, t: TicketContext): Notifica
       break;
     }
 
+    case 'approval.requested': {
+      // The approval service has already worked out who; see src/approvals.
+      const to = uniq(p.recipients ?? []);
+      const title = `${p.reminder ? 'Reminder: approval needed' : p.urgent ? 'Urgent approval needed' : 'Approval needed'}: ${t.number}`;
+      if (to.length) {
+        out.inApp.push({ userIds: to, title, body: t.title });
+        out.email.push({ userIds: to, subject: `[${t.number}] ${title}`, text: `${label(t)} is waiting for your approval. Open "Approvals" to decide.` });
+      }
+      break;
+    }
+
+    case 'approval.decided': {
+      const to = uniq([t.requesterId, ...workers(t)], [actor]);
+      const verdict = p.status === 'approved' ? 'approved' : 'rejected';
+      const note = p.note && !t.restricted ? `: ${p.note}` : '';
+      if (to.length) {
+        out.inApp.push({ userIds: to, title: `${t.number} was ${verdict}`, body: `${t.title}${note}` });
+        out.email.push({ userIds: [t.requesterId].filter((id) => id !== actor), subject: `[${t.number}] ${verdict}: ${t.title}`, text: `${label(t)} was ${verdict}${note}` });
+      }
+      break;
+    }
+
     case 'major_incident.declared': {
       out.chat = `:fire: Major incident declared: ${label(t)} (${p.children ?? '?'} related incidents)`;
       const w = uniq(workers(t));
@@ -159,5 +181,7 @@ export const NOTIFYING_EVENTS = new Set([
   'sla.warning',
   'sla.breached',
   'ticket.escalated',
+  'approval.requested',
+  'approval.decided',
   'major_incident.declared',
 ]);

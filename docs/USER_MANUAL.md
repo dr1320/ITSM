@@ -1,236 +1,316 @@
-# ITSM Platform — User Manual
+# ITSM Platform: User Manual
 
-This guide covers starting, operating, testing, and integrating the **ITSM (IT Service Management)** platform (NestJS backend, Next.js 14 frontend, PostgreSQL 16 with Row-Level Security, Redis/BullMQ, and observability stack).
+How to use the product, by role. To install or run it, see the [Operations Guide](OPERATIONS.md). For what is planned, see the [Roadmap](ROADMAP.md).
 
-## 1. Architecture Overview
+The screenshots use sample data.
 
-- **Backend**: NestJS API (`:4000/api`, Swagger at `:4000/docs`)
-- **Frontend**: Next.js 14 agent workspace & portal (`:3000`)
-- **Database**: PostgreSQL 16 (`pgvector`, `pgcrypto`, `btree_gist`, `pg_trgm`) with least-privilege `itsm_app` role and enforced tenant RLS
-- **Queue / Cache**: Redis 7 + BullMQ (outbox relay, SLA timers, notifications)
-- **Observability**: Prometheus (`:9090`), Grafana (`:3001`), Tempo (`:3200`), Loki/Promtail
+| I am… | Start here |
+|---|---|
+| someone who needs help from IT | [Asking for help](#2-asking-for-help) |
+| an agent who works on tickets | [Working on tickets](#3-working-on-tickets) |
+| an agent on an on-call rota | [Escalation](#4-escalation) and [On call](#5-on-call-and-holiday-cover) |
+| a manager or change manager | [Approvals](#7-approvals) |
+| an administrator | [Administration](#6-administration) |
 
-## 2. Quick Start (Docker Compose)
+## 1. Signing in
 
-```bash
-cp .env.example .env
-# Update JWT_SECRET and other credentials in .env
+Open the address your administrator gave you (`http://localhost:3000` on a local installation) and sign in with your email and password.
 
-docker compose up -d
-docker compose ps
-```
+![Sign-in page](images/login.png)
 
-| Service | Default URL | Notes |
-| :--- | :--- | :--- |
-| Frontend | `http://localhost:3000` | Agent Kanban/table workspace & login |
-| Backend API | `http://localhost:4000/api` | Also proxied via frontend `/api` |
-| Swagger Docs | `http://localhost:4000/docs` | Interactive OpenAPI UI (`ENABLE_SWAGGER=true`) |
-| Health Probes | `http://localhost:4000/api/health` | Also `/live`, `/ready`, `/startup` |
-| Metrics | `http://localhost:4000/api/metrics` | Prometheus scrape endpoint |
-| Grafana | `http://localhost:3001` | Default `admin` / `admin` |
-| Prometheus | `http://localhost:9090` | Scrapes ITSM and ITOM targets |
-| Alertmanager | `http://localhost:9094` | Active alerts, silences; sends alert emails |
+The "Quick-fill demo role" buttons are for the demo accounts only.
 
-Stop the stack:
+- **First time?** You sign in with a temporary password from your administrator and choose your own straight away.
+- **Forgotten your password?** Ask your administrator for a new temporary one.
+- **Locked out?** After ten wrong passwords in a row an account is locked for 15 minutes.
+- **To change your password later**, select your name at the top right of the workspace. You are then signed out on all other devices.
 
-```bash
-docker compose down
-```
+![Choosing your own password](images/account.png)
 
-### Demo Credentials (Development Only)
+**What each role can do**
 
-After running migrations with `--seed`, all demo accounts use password `Password123!` in tenant **Acme Corporation** (`00000000-0000-0000-0000-000000000001`):
+| Role | Can do |
+|---|---|
+| End user | Raise tickets and follow their own |
+| Tier 1 agent, Tier 2 specialist | Work on all tickets, reply, escalate, manage their own on-call cover |
+| Change manager | The same, approve changes, raise standard changes, and read the audit log |
+| Administrator (`tenant_admin`) | Everything, including the Admin Console |
 
-| Email | Role |
-| :--- | :--- |
-| `admin@acme.com` | `tenant_admin` |
-| `agent1@acme.com` | `tier1_agent` |
-| `agent2@acme.com` | `tier2_specialist` |
-| `manager@acme.com` | `change_manager` |
-| `user1@acme.com` / `user2@acme.com` | `end_user` |
+## 2. Asking for help
 
-Sample tickets seeded: `INC-000001`–`INC-000004`, `REQ-000001`.
+After signing in you see your own open tickets. Nobody else's are ever shown to you.
 
-## 3. Database Migrations & Seed
+![An end user's tickets](images/requester.png)
 
-Migrations live in `backend/db/migrations/NNNN_name.sql` and are applied by `backend/src/db/migrate.ts` using the `itsm_owner` role. The API runs as `itsm_app` with no `BYPASSRLS`.
+**To raise a ticket:** choose **New ticket**, describe the problem, say who is affected and how urgent it is, then choose **Create ticket**.
 
-```bash
-npm run db:migrate            # apply pending migrations
-npm run db:migrate:status     # list applied / pending
-npm run db:seed               # load demo data (idempotent)
-```
+**To follow it:** open the ticket to read the replies. The bell shows new replies and status changes.
 
-## 4. Day-to-Day API Workflows
+**To reply:** open the ticket, write your reply and choose **Send reply**.
 
-### 4.1 Authenticate
+![Replying to IT](images/requester-ticket.png)
 
-```bash
-curl -X POST http://localhost:4000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"admin@acme.com","password":"Password123!"}'
-```
+If you manage people, their requests may need your approval. See [Approvals](#7-approvals).
 
-Export the returned `accessToken`:
+## 3. Working on tickets
 
-```bash
-export TOKEN="<accessToken>"
-```
+### 3.1 The workspace
 
-Auth endpoints:
-- `POST /api/auth/login`
-- `POST /api/auth/login/oidc`
-- `POST /api/auth/refresh`
-- `POST /api/auth/logout` / `POST /api/auth/logout/all`
-- `GET /api/auth/me`
+![Workspace, board view](images/workspace-board.png)
 
-### 4.2 Tickets & Transitions
+- **Queue:** *My groups' queue* (your tickets, your groups' tickets, and new ones nobody has taken), *Assigned to me*, *Unassigned* or *Major incidents*.
+- **Filter:** type part of a number, title or requester's name. The chips show only P1/P2 tickets, tickets close to or past their deadline, or tickets with an AI suggestion.
+- **Board or List:** the list can be sorted by priority, number, deadline or last update.
+- The queue updates by itself when a ticket changes.
 
-```bash
-# List open tickets in agent queues
-curl -H "Authorization: Bearer $TOKEN" "http://localhost:4000/api/tickets?queue=my-groups&open=true"
+![Workspace, list view](images/workspace-list.png)
 
-# Create an incident
-curl -X POST http://localhost:4000/api/tickets \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"type":"incident","title":"Orders DB unreachable","impact":1,"urgency":1,"category":"monitoring","channel":"monitoring"}'
+Tickets with the nearest deadline come first. Only open tickets are shown: once resolved, a ticket leaves the queue.
 
-# Transition status (optimistic concurrency uses version)
-curl -X POST http://localhost:4000/api/tickets/<ticket_id>/transition \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"to":"in_progress","version":1,"note":"Investigating"}'
-```
+| Key | Action |
+|---|---|
+| `/` | Jump to the filter |
+| `N` | New ticket |
+| `R` | Refresh |
+| `?` | Show the shortcuts |
+| `Esc` | Close the ticket |
 
-### 4.3 SLA, AI Triage & Deflection
+### 3.2 Creating a ticket
 
-- `GET /api/sla/instances/:ticketId` — active SLA clocks
-- `POST /api/sla/instances/:id/pause` / `resume` — pause/resume on waiting states
-- `GET /api/sla/policies` — configured SLA policies
-- `POST /api/ai/triage` — KNN + LLM triage suggestions
-- `GET /api/ai/deflect?q=...&sessionId=<uuid>` — hybrid pgvector + FTS knowledge deflection (requires `OPENAI_API_KEY`)
-- `GET /api/ai/cluster/:ticketId` — major incident clustering
+![New ticket form](images/new-ticket.png)
 
-### 4.4 Notifications & Admin
+| Type | Use it for |
+|---|---|
+| Incident | Something is broken |
+| Request | Someone needs something |
+| Problem | The root cause behind incidents |
+| Change | Planned work |
 
-- `GET /api/notifications?limit=50&unread=true`
-- `POST /api/notifications/:id/read`
-- `GET|POST|PUT|DELETE /api/admin/tenants` (`tenant_admin` only; provisioning requires `PG_PROVISIONING_USER`)
-- `GET /api/admin/users?q=&role=&active=` (`admin:users`; read-only user directory with roles and groups)
-- `GET /api/admin/audit?limit=&offset=&action=&entityType=&actorId=&q=` (`admin:audit`; hash-chained audit search)
-- `GET /api/admin/outbox/stats`, `GET /api/admin/outbox/dead`, `POST /api/admin/outbox/:id/retry` (`tenant_admin` only)
+- **Priority** (P1 highest, P5 lowest) is worked out from who is affected and how urgent it is.
+- **Affected service** lets the service's owner be alerted if the ticket escalates.
+- **Assignment group** sends the ticket to a team. Leave it empty if you are not sure.
 
-### 4.5 Admin & Operations Console
+For a **change**, also fill in the plan. The [kind of change](#7-approvals) decides whether approval is needed first.
 
-Administrators can open the console at `http://localhost:3000/admin` after signing in. The workspace and dashboard headers link to it for `tenant_admin` accounts; `change_manager` accounts see an Audit link that opens `/admin/audit`.
+![Change plan](images/change-form.png)
 
-- **Overview** (`/admin`) — platform health, audit chain status, outbox counts, DR drill results, user/SLA/catalog counts, recent audit activity, and SPIFFE identity status.
-- **Tenant** (`/admin/tenants`) — edit the current tenant profile/settings and provision new tenants when platform provisioning is enabled.
-- **Users & Roles** (`/admin/users`) — searchable read-only directory with role/status filters and a role permission reference.
-- **Audit & Compliance** (`/admin/audit`) — searchable audit log, chain verification, incremental WORM archival, and archive manifest verification.
-- **Operations** (`/admin/operations`) — outbox dead-letter retry, tenant-scoped secrets (list/reveal/set/rotate/delete/rotation check), policy evaluation/authorization, and DR drill execution/cancellation.
-- **Settings & Catalog** (`/admin/settings`) — read-only view of tenant profile, active SLA policies, service catalog items, and workload identity.
+### 3.3 Working a ticket
 
-Access is enforced by both the UI guard and backend permissions: `tenant_admin` has full console access, `change_manager` can open only Audit & Compliance, and end users cannot access `/admin`.
+![A ticket](images/ticket.png)
 
-## 5. ITOM Integration (`ItomSyncConsumer`)
+**Status.** Use the buttons at the top, or drag the card on the board.
 
-The outbox consumer (`backend/src/events/itom-sync.consumer.ts`) synchronizes ITSM lifecycle events with the companion **ITOM** platform:
+| From | Can move to |
+|---|---|
+| New | Assigned, Cancelled |
+| Assigned | In progress, Cancelled |
+| In progress | Assigned, Pending customer, Pending vendor, Resolved, Cancelled |
+| Pending customer | In progress, Resolved, Cancelled |
+| Pending vendor | In progress, Cancelled |
+| Resolved | In progress (reopen), Closed |
 
-- **Change → Maintenance Window & Freeze**:
-  - When a `change` transitions to `in_progress`, ITOM receives `POST /v1/maintenance` (and `POST /v1/change-freezes` with `frozen: true` when `risk_level === 'high'`).
-  - When the change transitions to `resolved`, `closed`, or `cancelled`, the window is deleted (`DELETE /v1/maintenance/chg-<id>`) and the freeze is lifted (`frozen: false`).
-- **Service Request → Automated Runbook**:
-  - When a `request` in category `automation` or `itom` transitions to `in_progress`, ITOM receives `POST /v1/runs`.
+Moving an unassigned ticket to **In progress** makes you its assignee.
 
-**When ITOM is offline** (no answer, or HTTP 502/503/504), events wait and are re-checked about once a minute; they do not use up retry attempts and other notifications are unaffected. On recovery each event is checked against the ticket's current status, so a change that finished during the outage does not open a late maintenance window. After 7 days an event falls back to normal retries and is then parked. If ITOM answers with another error (HTTP 500 or 429), normal retries apply: 10 attempts, then parked. `GET /api/admin/outbox/stats` reports `waiting`, and the `ITSMOutboxWaitingForITOM` alert fires after 15 minutes. If you do not use ITOM, set both URLs below to empty.
+**Replies and notes.** With **Internal work note** on (yellow box), only staff see what you write. Switch it off to reply to the requester. The *Quick fill* buttons insert common texts and set the switch for you.
 
-Configure with:
+**If someone else changed the ticket first**, your change is not saved, and the queue refreshes. Look at the ticket again and retry.
 
-| Variable | Description |
-| :--- | :--- |
-| `ITOM_PIPELINE_URL` | Base URL for the ITOM Go alert pipeline (e.g., `http://itom-pipeline:8080`) |
-| `ITOM_ORCHESTRATOR_URL` | Base URL for the ITOM TS orchestrator (e.g., `http://itom-orchestrator:8081`) |
-| `ITOM_TENANT_ID` | Target ITOM tenant header (`X-Tenant-ID`, default `default`) |
-| `ITOM_API_KEY` | Optional API key sent as `X-API-Key` |
+**AI suggestions** appear only if your administrator has connected an AI service. Check the suggested category and group, then choose **Apply suggestion**. Nothing is applied without you.
 
-### Ticket escalation
+### 3.4 Deadlines (SLA)
 
-Set up under **Admin > Escalation**: pick a template (small team, mid-size IT, regulated organisation), then adjust it. Also set each group's *next group* and people's managers there.
+The badge on each ticket counts down to the next deadline: the first response, then the resolution.
 
-- **Steps** start when an SLA clock reaches a percentage, or when nobody acknowledges the previous alert in time. Each step alerts people by their relationship to the ticket (its group, the next group, the assignee's manager, a role), and can also move the ticket.
-- **I have this** on the ticket acknowledges an escalation and stops the countdown. Moving the ticket to In progress does the same. If a later SLA milestone is reached, alerts resume.
-- **Escalate** on the ticket asks for expert help or management attention, with a reason. If nobody acknowledges within 30 minutes, the policy's fallback is alerted.
-- A ticket with no group goes to the lowest-tier group. A step that reaches nobody goes to the fallback roles.
-- Countdowns pause while a ticket waits for the customer or a supplier. Resolving, closing or cancelling ends the escalation.
-- Running escalations keep the rules they started with. Restricted tickets are never moved automatically, and their text never appears in messages.
-- Before saving anything, **Who would be alerted?** shows the exact people for an imagined ticket, now or at a chosen time. It alerts nobody.
-- Every step is kept in the ticket's escalation history and the audit log. Metrics: `itsm_escalations_total`, `itsm_escalation_acknowledge_seconds`. Set `ESCALATION_ENABLED=false` to switch the engine off.
+| Badge | Meaning |
+|---|---|
+| Green | On track |
+| Amber | Over 75% of the time is used |
+| Orange, pulsing | Over 90% is used |
+| Red, with a minus sign | The deadline was missed, and by how long |
+| Grey, "left" | Paused while waiting for the customer or a supplier |
 
-### On call, holiday cover and service owners
+- Your first **reply to the requester** stops the response clock. An internal note does not.
+- **Pending customer** and **Pending vendor** pause the clocks.
+- Only [working hours](#65-working-hours) count, so a deadline can fall on the next working day.
 
-The **On call** page (from the workspace) shows who answers for each group.
+### 3.5 Notifications
 
-- **Rota:** administrators choose the order, turn length, handover time and time zone. "On call" escalation steps alert that person only; a group without a rota is alerted as a whole.
-- **Shifts:** choose "Several shifts a day" for patterns such as morning, evening and night, or weekdays and weekends. Each shift has its own days, hours and order of people. The page warns about hours no shift covers; the whole group is alerted then. If shifts overlap, the one listed first is alerted.
-- **Take over a period:** a member can put themselves on call, for example to swap; an administrator can choose anyone.
-- **Absences:** staff enter their own dates and who covers. Escalations then go to that person, or for on-call steps to the next one in the rota if nobody is named. No reason is asked or stored.
-- **Service owners** are set under Admin > Escalation. They are alerted when an agent names the affected service on the ticket.
-- If everyone a policy names is away without cover, the fallback roles are alerted anyway, so a ticket never alerts nobody.
+![Notifications](images/notifications.png)
 
-### Working hours
+The bell tells you about new tickets for you or your groups, customer replies, work notes, deadlines and escalations. Select one to open the ticket. If your administrator has set up email or chat, the important ones are sent there too.
 
-SLA deadlines only count time inside working hours. Administrators set them under **Admin > Working hours**:
+### 3.6 Dashboard
 
-- Hours for each day, with split days (09:00-13:00 and 14:00-18:00) and nights that end the next day, a time zone, and holidays.
-- Several sets, such as "India office" and "24x7 support", and which SLA uses which.
-- Before saving, the page lists every open deadline that would move. Time already used is kept, and missed deadlines keep their date.
-- An escalation that is already waiting keeps its planned time; its next step uses the new hours.
-- Hours that tickets were measured with cannot be deleted, because those tickets still show their SLA.
+![Dashboard](images/dashboard.png)
 
-### Alert emails
+**Dashboard** summarises your groups' open tickets: missed and near deadlines, unassigned tickets, major incidents and what needs attention first. **Export CSV** downloads the list for a spreadsheet.
 
-Prometheus evaluates `monitoring/prometheus-alerts.yml`; Alertmanager emails the results. Set the `ALERT_*` values in `.env` (see `.env.example`), then:
+## 4. Escalation
 
-```bash
-docker compose up -d alertmanager
-docker compose logs alertmanager          # shows "Alert emails: on"
-# send a test alert; the email arrives after about 30 seconds
-docker compose exec alertmanager amtool alert add TestAlert severity=warning --annotation='summary="Test alert"' --alertmanager.url=http://localhost:9093
-```
+A ticket escalates by itself when its deadline is near or missed, or when nobody responds to an alert. You can also escalate by hand.
 
-You get one email when an alert starts and one when it clears. Unresolved critical alerts repeat every hour, others every 6 hours. While the backend is down, only that alert is sent.
+![An escalated ticket](images/ticket-escalated.png)
 
-## 6. Running Tests & Builds
+- **I have this:** you are taking charge. It stops further alerts until the situation gets worse. Moving the ticket to In progress does the same. Some policies ask you to write what you will do next.
+- **Escalate:** ask for *expert help* from the next group, or for *management attention*, and say why. You can also hand the ticket over to the next group.
+- If nobody responds, the next people are alerted at the time shown.
+- **History** lists who was alerted, when, and why each of them was chosen.
 
-### With Local Node.js 20+
+Countdowns pause while a ticket is pending. Resolving, closing or cancelling it ends the escalation.
 
-```bash
-cd backend
-npm ci
-npm run lint
-npm run typecheck
-npm test
-npm run build
-```
+## 5. On call and holiday cover
 
-For integration tests against a migrated PostgreSQL instance:
+Open **On call** from the workspace to see who answers for each group now and next.
 
-```bash
-npm run test:int
-```
+![On call page](images/on-call.png)
 
-### With Docker (no local Node.js required)
+**Swap or take over a turn:** choose **Take over a period** on your group, then the start and end. During that time alerts go to you.
 
-```bash
-docker run --rm -v "${PWD}/backend:/src:ro" -w /work node:20-alpine sh -c \
-  "cp -r /src/package.json /src/package-lock.json /src/tsconfig.json /src/tsconfig.eslint.json /src/.eslintrc.js /src/nest-cli.json /src/src /work/ && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm test && npm run build"
-```
+**Before you go on holiday:** under *Holidays and absences*, enter when you are away and who covers. Your escalations then go to that person, who is told in advance. No reason is asked. If you name nobody, on-call alerts go to the next person in the rota.
 
-## 7. Troubleshooting
+You can remove your own entries with the bin icon. Rotas themselves are set by administrators, [see below](#64-on-call-rotas-and-shifts).
 
-- **Backend refuses to start with default `JWT_SECRET`**: Set a strong `JWT_SECRET` in `.env` (or `ALLOW_DEV_SECRET=true` strictly for local Compose).
-- **Optimistic lock conflict (409) on transition**: Fetch the latest ticket `version` from `GET /api/tickets/:id` and retry.
-- **RLS tenant isolation errors**: Ensure every table with `tenant_id` enables and forces RLS before running `migrate.ts` (`app.assert_tenant_rls()`).
-- **ITOM sync skipped silently**: Confirm `ITOM_PIPELINE_URL` and/or `ITOM_ORCHESTRATOR_URL` are set in the backend environment.
+## 6. Administration
+
+Administrators open **Admin** from the workspace.
+
+![Admin overview](images/admin-overview.png)
+
+### 6.1 First-time setup
+
+Do these in order. Each builds on the one before.
+
+1. **Users & Roles**: add your people, groups and managers.
+2. **Working hours**: set your time zone, hours and holidays. Deadlines depend on them.
+3. **Escalation**: choose a template, then set each group's next group and service owners.
+4. **On call**: set up a rota for each group that has one.
+5. **Escalation > Who would be alerted?**: check the result before you rely on it.
+6. **Email or chat**: until one is set up, alerts appear only inside this app. See the [Operations Guide](OPERATIONS.md#email-chat-and-other-connections).
+
+### 6.2 Users and groups
+
+**Admin > Users & Roles.**
+
+![Users, with a new temporary password](images/admin-users.png)
+
+**Add a person:** choose **Add a person**, fill in the form and choose **Add**. You get a temporary password, shown once. Pass it on by phone or in person. They must replace it at first sign-in.
+
+![Adding a person](images/user-edit.png)
+
+- **Roles** decide what someone may do. Changes work at once.
+- **Support groups** decide whose tickets they see first and are alerted about.
+- **Manager** approves this person's requests and is used by some escalation rules.
+
+**Someone leaves:** edit them and switch off **Active**. They are signed out at once, and their history stays. You are told how many open tickets are still assigned to them.
+
+**Forgotten password or locked account:** edit the person and choose **Reset password**.
+
+The last administrator cannot be removed, and you cannot remove your own administrator role.
+
+**Support groups** are managed at the bottom of the page. A group with members or tickets cannot be deleted.
+
+### 6.3 Escalation rules
+
+**Admin > Escalation.** Start from a template: *Small team*, *Mid-size IT* or *Regulated organisation*. Applying one replaces all current rules.
+
+![An escalation policy](images/escalation-policy.png)
+
+- Each **step** starts when a share of the SLA time is used, or when nobody acknowledges the previous alert in time.
+- Each step alerts people by their relationship to the ticket, so the rules stay right when people change jobs.
+- A step can also move the ticket to the next group.
+- **Fallback** roles are alerted if a step would reach nobody. If everyone is away, they are alerted anyway.
+- Changes apply to new escalations. Ones already running keep their rules.
+
+**Who would be alerted?** shows the exact people for any imagined ticket, now or at a chosen time. It alerts nobody.
+
+![Escalation preview](images/escalation-preview.png)
+
+Warnings at the top of the page point out gaps, such as a group without a rota or a service without an owner.
+
+### 6.4 On-call rotas and shifts
+
+On the **On call** page choose **Set up rota** or **Edit rota**.
+
+![Shift editor](images/shift-editor.png)
+
+| Pattern | Use it for |
+|---|---|
+| One person at a time | Turns of one day to four weeks, with a handover time |
+| Several shifts a day | Morning, evening and night, or weekdays and weekends |
+
+- Each shift has its own days, hours and order of people. An end time at or before the start means the next day.
+- The page warns about hours that no shift covers. The whole group is alerted then.
+- If two shifts overlap, the one listed first is alerted.
+- A group without a rota is always alerted as a whole.
+
+### 6.5 Working hours
+
+**Admin > Working hours.** Deadlines count only time inside these hours.
+
+![Working hours overview](images/working-hours.png)
+
+You can keep several sets, such as "India office" and "24x7 support", and choose which SLA uses which at the bottom of the page.
+
+![Editing working hours, with the deadlines that would move](images/working-hours-edit.png)
+
+- Use **Add hours** twice on a day for a lunch break. For a night, let the end be earlier than the start.
+- When you choose **Save**, the page first lists every open deadline that would move. Nothing changes until you confirm.
+- Time already used is kept, and missed deadlines keep their date.
+- An escalation that is already waiting keeps its planned time.
+- Hours that tickets were measured with cannot be deleted.
+
+### 6.6 Audit and compliance
+
+![Audit log](images/admin-audit.png)
+
+Every change to tickets, settings and rotas is recorded with who made it and when. Change managers can open this page too.
+
+- **Verify chain** checks that no entry was altered or removed.
+- **Archive new entries** copies them to a separate archive. **Verify last archive** checks that copy.
+
+### 6.7 Operations
+
+![Operations](images/admin-operations.png)
+
+- **Outbox:** events on their way to notifications and other systems. *Pending* can include events waiting for an ITOM system that is offline. *Dead-letter* events failed repeatedly; fix the cause, then retry them.
+- **Secrets, Policy, DR drills:** early versions. Read [their limits](OPERATIONS.md#known-limits) before relying on them. In particular, recovery drills are simulated and do not prove that a backup can be restored.
+
+### 6.8 Tenant, settings and catalog
+
+![Settings and catalog](images/admin-settings.png)
+
+**Tenant** holds your organisation's name and settings. **Settings & Catalog** shows the SLA targets and service catalog. It is read-only.
+
+## 7. Approvals
+
+Some work must be approved before it starts. **Approvals** in the workspace shows a number when something waits for you.
+
+![Approvals](images/approvals.png)
+
+**To decide:** open the ticket from the list, read the plan, then choose **Approve** or **Reject**. A rejection needs a reason, which the requester sees.
+
+![Deciding on a change](images/approval-ticket.png)
+
+| What | Who approves | When work can start |
+|---|---|---|
+| Normal change | A change manager | After approval |
+| Emergency change | A change manager | At once. It cannot be closed until it has been reviewed |
+| Standard change | Approved in advance. Only change managers and administrators can raise one | At once |
+| Request that needs approval | The requester's manager | After approval |
+
+- **Nobody approves their own request.** If nobody else can, an administrator is asked.
+- **While an approver is away**, the person covering for them is asked. Administrators can decide anything that is stuck, except their own requests.
+- **Reminders** go out once a day, or hourly for emergencies, up to three times.
+- **After a rejection**, change the plan, then use **Ask again** on the ticket and say what is different. Earlier decisions stay in the history.
+- **Cancelling** the ticket withdraws the request for approval.
+
+## 8. Common questions
+
+| Question | Answer |
+|---|---|
+| Where did my resolved ticket go? | Queues show open tickets only. Open it from its notification, or from a link such as `/workspace?ticket=<id>`. |
+| Why can I not start this change? | It is waiting for approval, or was rejected. The box at the top of the ticket says which. |
+| Can I attach a file? | Not yet. |
+| How do I give a ticket to a colleague? | Not on screen yet. Choose the group when creating it, or escalate and hand it over to the next group. |
+| Why did nobody get an email? | Email has to be set up by your administrator. Alerts always appear under the bell. |
+| I was alerted although I am on holiday | You had no cover and nobody else could be reached. Name a person to cover you. |

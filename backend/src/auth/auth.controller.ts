@@ -17,6 +17,16 @@ class LoginDto {
   password!: string;
 }
 
+class ChangePasswordDto {
+  @IsString()
+  @IsNotEmpty()
+  currentPassword!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  newPassword!: string;
+}
+
 class OidcLoginDto {
   @IsString()
   @IsNotEmpty()
@@ -45,7 +55,7 @@ export class AuthController {
   async login(@Body() body: LoginDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokens> {
     const user = await this.authService.validateUser(body.email, body.password);
     if (!user) {
-      throw new UnauthorizedException('Invalid email or password');
+      throw new UnauthorizedException('Wrong email or password. After several wrong tries an account is locked for 15 minutes.');
     }
     const tokens = await this.authService.generateTokens(user);
     this.setRefreshCookie(res, tokens.refreshToken);
@@ -99,6 +109,18 @@ export class AuthController {
     await this.authService.revokeAllUserTokens(user.id);
     this.clearRefreshCookie(res);
     return { message: 'Logged out from all devices' };
+  }
+
+  @Post('password')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change my password. Ends my other sessions.' })
+  async changePassword(@CurrentUser() user: User, @Body() body: ChangePasswordDto, @Res({ passthrough: true }) res: Response): Promise<AuthTokens> {
+    const tokens = await this.authService.changePassword(user, body.currentPassword, body.newPassword);
+    this.setRefreshCookie(res, tokens.refreshToken);
+    return tokens;
   }
 
   @Get('me')

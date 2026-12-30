@@ -59,6 +59,8 @@ export interface NewTicketInput {
   categoryId?: string;
   assignmentGroupId?: string;
   serviceId?: string;
+  /** Changes only. */
+  change?: ChangePlanInput;
 }
 
 export interface TicketFormOptions {
@@ -135,6 +137,8 @@ export interface User {
   roles: string[];
   groups: string[];
   avatarUrl?: string;
+  /** Signed in with a temporary password: it has to be replaced first. */
+  mustChangePassword?: boolean;
 }
 
 export interface AuthTokens {
@@ -180,6 +184,11 @@ export interface AdminUser {
   displayName: string;
   roles: string[];
   groups: string[];
+  groupIds: string[];
+  managerId: string | null;
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  locked: boolean;
   active: boolean;
   department: string | null;
   timezone: string;
@@ -454,4 +463,72 @@ export interface WorkingHours {
 export interface DeadlinePreview {
   total: number;
   changes: Array<{ number: string; title: string; metric: string; from: string | null; to: string | null }>;
+}
+
+// ========== Users and groups ==========
+
+export const ROLE_LABEL: Record<string, string> = {
+  end_user: 'End user',
+  tier1_agent: 'Tier 1 agent',
+  tier2_specialist: 'Tier 2 specialist',
+  change_manager: 'Change manager',
+  tenant_admin: 'Administrator',
+};
+
+export interface UserInput {
+  email: string;
+  displayName: string;
+  roles: string[];
+  groupIds: string[];
+  managerId: string | null;
+  department: string | null;
+  timezone: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  tier: number;
+  members: number;
+  openTickets: number;
+}
+
+// ========== Approvals ==========
+
+export type ChangeType = 'standard' | 'normal' | 'emergency';
+export const CHANGE_LABEL: Record<ChangeType, string> = { standard: 'Standard change', normal: 'Normal change', emergency: 'Emergency change' };
+export const APPROVER_LABEL: Record<string, string> = { change_manager: 'Change manager', manager: "Requester's manager", it_director: 'IT director', security: 'Security' };
+
+export interface ChangePlanInput {
+  changeType: ChangeType;
+  plannedStart?: string;
+  plannedEnd?: string;
+  implementationPlan?: string;
+  backoutPlan?: string;
+}
+
+export interface TicketApprovals {
+  status: 'none' | 'pending' | 'approved' | 'rejected';
+  change: { changeType: ChangeType; plannedStart: string | null; plannedEnd: string | null; implementationPlan: string | null; backoutPlan: string | null } | null;
+  canAskAgain: boolean;
+  steps: Array<{
+    id: string;
+    round: number;
+    stage: number;
+    role: string;
+    approver: string | null;
+    decision: 'pending' | 'approved' | 'rejected' | 'skipped';
+    decidedBy: string | null;
+    decidedAt: string | null;
+    comment: string | null;
+    canDecide: boolean;
+  }>;
+}
+
+export interface MyApprovals {
+  waiting: Array<{
+    id: string; ticketId: string; number: string; title: string; type: string; priority: number; requester: string;
+    changeType: ChangeType | null; plannedStart: string | null; plannedEnd: string | null; since: string; forMe: boolean;
+  }>;
+  decided: Array<{ id: string; ticketId: string; number: string; title: string; decision: string; comment: string | null; decidedAt: string }>;
 }

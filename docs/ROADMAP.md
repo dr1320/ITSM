@@ -1,30 +1,46 @@
-# ITSM Enterprise & AI/NLP Roadmap
+# Roadmap
 
-Prioritized roadmap to evolve the ITSM platform into a resilient, observable, AI-assisted enterprise service management platform alongside the companion **ITOM** platform.
+Checked against the code on 30 December 2026. An item counts as done only if someone can use it, not merely because code for it exists.
 
-## Phase 1 — Quick Wins (1–2 Weeks)
+## Done
 
-- [x] **Idempotency & retry-safe `ItomSyncConsumer`** — Send `Idempotency-Key` headers on outbound ITOM requests and throw on transient 5xx/network failures so the outbox relay retries with backoff/DLQ instead of silently dropping events.
-- [x] **Distributed trace propagation (`traceparent`)** — Propagate W3C `traceparent` headers from outbox events to ITOM API calls so cross-system workflows appear as a single trace in Tempo.
-- [x] **Cross-repo E2E integration test** — Added contract/live test script in companion ITOM repo (`scripts/e2e-cross-repo.mjs`) verifying the full bidirectional ITOM↔ITSM lifecycle.
-- [x] **Reproducible Docker dev targets / `devcontainer.json`** — Added `.devcontainer/devcontainer.json` for standardized Node 20 + Postgres/Redis development.
-- [x] **SLOs & error-budget alerts** — Added `monitoring/prometheus-alerts.yml` (wired in `monitoring/prometheus.yml`) for API 5xx burn rate, p95 latency, outbox lag, and overdue SLA sweeps.
+| Area | What works |
+|---|---|
+| Tickets | Create, reply, internal notes, status flow, queues, board and list, live updates |
+| Users | Accounts, roles, groups, managers, temporary passwords, lockout, first-administrator setup |
+| Approvals | Normal, standard and emergency changes, requests by manager, stand-ins, reminders, history |
+| SLA | Response and resolution clocks, warnings, pauses, working hours with recalculation |
+| Escalation | Rules, templates, acknowledgement, escalation by hand, preview, history |
+| On call | Rotas, shift patterns, coverage warnings, takeovers, holiday cover, service owners |
+| Notifications | In the app, email, Slack and Teams, through a retrying outbox |
+| Security | Tenant isolation in the database, roles, hash-chained audit log |
+| Monitoring | Health checks, metrics, tested alert rules, alert emails |
+| ITOM | Maintenance windows, change freezes and runbooks, safe when ITOM is offline |
+| AI triage | Category and group suggestions for incidents (needs an OpenAI key) |
 
-## Phase 2 — Medium Term (1–2 Months)
+## Partly there
 
-- [x] **Ticket summarization & shift-handoff notes** — Added role-safe `summarizeThread` (`backend/src/ai/nlp-utils.ts`) separating public replies from internal work notes with PII redaction.
-- [x] **Duplicate/related incident detection & major-incident linking** — Added `detectRelatedIncidents` (`backend/src/ai/phase2-ai.ts`) combining cosine/Jaccard similarity, shared CIs, and time window decay.
-- [x] **Sentiment, urgency & escalation-risk NLP** — Added `analyzeEscalationRisk` (`backend/src/ai/nlp-utils.ts`) scoring outage, executive escalation, SLA pressure, frustration, and urgency signals.
-- [x] **Closed-loop Knowledge Base auto-drafting** — Added `draftKnowledgeArticle` (`backend/src/ai/nlp-utils.ts`) producing PII-redacted KB drafts flagged with `requiresHumanReview: true`.
-- [x] **RAG Agent Assist with citations** — Added `buildCitedReplyDraft` (`backend/src/ai/phase2-ai.ts`) producing PII-redacted, `[KB:<id>]`-cited reply drafts requiring agent approval.
-- [x] **SLA breach prediction** — Added `predictSlaBreachRisk` (`backend/src/ai/phase2-ai.ts`) scoring breach risk from priority, elapsed ratio, backlog, load, and escalation score.
-- [x] **AI evaluation harness** — Added `evaluateAiHarness` and `detectPromptInjection` (`backend/src/ai/phase2-ai.ts`) with tests in `backend/src/ai/phase2-ai.test.ts`.
+| Area | What exists | What is missing |
+|---|---|---|
+| Sign-in | Passwords, temporary passwords, lockout | Two-step sign-in, password reset by email |
+| Knowledge base | Tables and API search | Writing, publishing and reading articles |
+| Changes | Plan, planned window and approval; collision check in the API | Risk scoring, a change calendar, editing a plan after creation |
+| Assets (CMDB) | Tables; choosing an affected service | Screens to browse and edit |
+| Service catalog | Read-only list | Ordering, forms, fulfilment tasks |
+| Attachments | Database table | Upload, virus scan, download |
+| Automation | Rules table and policy evaluation | Running rules on events |
+| AI helpers | Tested code for summaries, duplicates, risk and drafts | A place to use them on a ticket |
+| Single sign-on | Token check in the API | A button on the sign-in page |
+| Policy engine | JSON and simple Rego rules | Cedar, which always answers "allow" today |
+| Secrets | Vault | AWS KMS; a default store that survives a restart |
+| Recovery drills | Simulations | A real restore test |
+| Tracing | Trace IDs passed to ITOM; Tempo runs | Sending traces from the application |
 
-## Phase 3 — Strategic (Quarter+)
+## Order of work
 
-- [x] **Automated incident-to-problem mining** — Cluster recurring monitoring incidents (`channel = 'monitoring'`) and propose Problem records linked to shared CIs. Implemented in `problem-mining.service.ts` with idempotent proposals via `POST /ai/mine-problems`.
-- [x] **Natural-language Service Request automation router** — Extract structured runbook parameters from requests, validate against CMDB, and dispatch approved requests to ITOM. Implemented in `service-request-router.service.ts` with catalog matching, parameter validation, and `POST /ai/service-request/route`.
-- [x] **End-to-end mTLS & secrets management** (SPIFFE/SPIRE, Vault/KMS rotation). Added tenant-scoped secrets API with memory/Vault/KMS backends, allowlisted rotation generators, rotation checks, and SPIFFE workload identity endpoint; the `env` backend is blocked via the API.
-- [x] **Policy-as-code (OPA/Cedar)** for dynamic approval, visibility, and SLA routing rules. Added Rego/Cedar/JSON policy evaluation, authorization, and automation-rule evaluation endpoints with migration `0006` for rule language.
-- [x] **WORM audit archival** — Export hash-chained audit logs to immutable object storage with automated tamper verification. Added filesystem/S3 WORM storage, incremental batch archival, manifest verification, and chain-head accessor migration `0005`.
-- [x] **Chaos, failover & DR drills** — Automated DB/Redis failover tests and Postgres PITR verification. Added built-in staging drills, tenant-scoped execution tracking, cancel/inspect endpoints, and safety gates for production environments.
+1. **Everyday ticket gaps.** Assigning to a person, finding resolved tickets, attachments, a simpler page for requesters.
+2. **Knowledge base and service catalog**, joined into a self-service portal.
+3. **Package upgrades** that close the known vulnerabilities (NestJS, Next.js and others).
+4. **Changes and assets**: planning screens, calendar, service map.
+5. **Automation, AI helpers and reports.**
+6. **Platform:** two-step sign-in, deny by default in the policy engine, KMS, real restore tests, tracing, single sign-on button.

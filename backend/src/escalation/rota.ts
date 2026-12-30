@@ -136,7 +136,7 @@ export function upcomingTurns(r: Rota, from: number, count: number): Turn[] {
  * Who stands in for `userId` right now: themselves if present, else their
  * delegate, following the chain if the delegate is away too. Null if nobody.
  */
-export function standIn(userId: string, away: Map<string, Absence>, isActive: (id: string) => boolean): string | null {
+export function standIn(userId: string, away: ReadonlyMap<string, Absence>, isActive: (id: string) => boolean): string | null {
   const seen = new Set<string>();
   let id: string | null = userId;
   while (id && !seen.has(id)) {

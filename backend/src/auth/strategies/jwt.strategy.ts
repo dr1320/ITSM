@@ -1,4 +1,5 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import type { Request } from 'express';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
@@ -27,12 +28,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         (req) => (req?.path?.endsWith('/tickets/stream') ? (req.query?.access_token as string) ?? null : null),
       ]),
       ignoreExpiration: false,
+      passReqToCallback: true,
       secretOrKey: secret || 'dev-secret-change-in-production',
     });
     this.logger = new LoggerService(JwtStrategy.name);
   }
 
-  async validate(payload: TokenPayload): Promise<User> {
+  async validate(req: Request, payload: TokenPayload): Promise<User> {
     if (payload.type !== 'access') {
       throw new UnauthorizedException('Invalid token type');
     }
@@ -41,6 +43,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (!user) {
       this.logger.warn('JWT validation failed: user not found', { userId: payload.sub });
       throw new UnauthorizedException('User not found');
+    }
+    if (user.mustChangePassword && !req.path.startsWith('/api/auth/')) {
+      throw new ForbiddenException('Change your temporary password first');
     }
     return user;
   }

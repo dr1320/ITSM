@@ -135,7 +135,7 @@ export class LiveConsumer implements EventConsumer {
   ) {}
 
   handles(type: string) {
-    return type.startsWith('ticket.') || type.startsWith('sla.') || type.startsWith('major_incident.');
+    return type.startsWith('ticket.') || type.startsWith('sla.') || type.startsWith('approval.') || type.startsWith('major_incident.');
   }
 
   async handle(event: OutboxEvent) {

@@ -15,6 +15,7 @@
  * leak across tenants.
  */
 
+import { requestApproval } from '../approvals/request-approval';
 import type { Db, Tx } from '../sla/sla.service';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -247,13 +248,7 @@ export class ServiceRequestRouterService {
       );
 
       // 6. Seed pending approval rows per approval_chain.
-      for (const stage of match.approvalChain) {
-        await tx.query(
-          `INSERT INTO approval (tenant_id, ticket_id, stage, approver_role, decision)
-           VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, 'pending')`,
-          [ticket.id, stage.stage, stage.role],
-        );
-      }
+      await requestApproval(tx, { id: ticket.id, requesterId }, match.approvalChain);
 
       // 7. Emit outbox event so ITOM dispatch / automation rules can pick it up.
       await tx.query(

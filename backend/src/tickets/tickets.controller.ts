@@ -2,7 +2,8 @@ import { Controller, Get, Post, Param, Body, Query, Res, UseGuards, ParseUUIDPip
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Response } from 'express';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsDate, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Length, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { TicketsService, TicketStatus, Actor, VALID_TRANSITIONS, NewTicket } from './tickets.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -15,6 +16,33 @@ import { LiveUpdatesService } from '../events/live-updates.service';
 const STAFF_ROLES = ['tier1_agent', 'tier2_specialist', 'change_manager', 'tenant_admin', 'agent', 'group_manager'];
 
 const STATUSES = Object.keys(VALID_TRANSITIONS);
+
+class ChangePlanDto {
+  /** "standard" (pre-approved) is for change managers; "emergency" may start before approval. */
+  @IsOptional()
+  @IsIn(['standard', 'normal', 'emergency'])
+  changeType?: 'standard' | 'normal' | 'emergency';
+
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  plannedStart?: Date;
+
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  plannedEnd?: Date;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20000)
+  implementationPlan?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20000)
+  backoutPlan?: string;
+}
 
 class CreateTicketDto {
   @IsIn(['incident', 'request', 'problem', 'change'])
@@ -73,6 +101,12 @@ class CreateTicketDto {
   @IsOptional()
   @IsIn(['portal', 'email', 'slack', 'teams', 'api', 'monitoring', 'phone'])
   channel?: NewTicket['channel'];
+
+  /** Changes only. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ChangePlanDto)
+  change?: ChangePlanDto;
 }
 
 class CommentDto {

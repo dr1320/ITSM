@@ -17,7 +17,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Client } from 'pg';
+import { Client, ClientConfig } from 'pg';
+import { createFirstAdmin } from './first-admin';
 
 const LOCK_KEY = 72_465_001; // arbitrary, constant across releases
 const FILE_PATTERN = /^(\d{4})_([a-z0-9_]+)\.sql$/;
@@ -58,12 +59,33 @@ function loadMigrations(dir: string): Migration[] {
 
 const log = (msg: string) => console.log(`[migrate] ${msg}`);
 
+/**
+ * A new database container restarts once while it sets itself up, so the first
+ * connection can be refused although the health check has passed.
+ */
+async function connect(config: ClientConfig): Promise<Client> {
+  const giveUp = Date.now() + 60_000;
+  for (;;) {
+    const client = new Client(config);
+    try {
+      await client.connect();
+      return client;
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? '';
+      // 57P03: starting up. Anything else, such as a wrong password, will not fix itself.
+      if (!['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'ENOTFOUND', '57P03'].includes(code) || Date.now() > giveUp) throw e;
+      log(`database not ready (${code}), retrying`);
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+  }
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   const dir = dbDir();
   const migrations = loadMigrations(dir);
 
-  const client = new Client({
+  const client = await connect({
     host: process.env.PG_HOST || 'localhost',
     port: parseInt(process.env.PG_PORT || '5432', 10),
     database: process.env.PG_DATABASE || 'itsm',
@@ -71,7 +93,6 @@ async function main() {
     password: process.env.PG_MIGRATION_PASSWORD || process.env.PG_PASSWORD || 'itsm_password',
     application_name: 'itsm-migrate',
   });
-  await client.connect();
 
   try {
     await client.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
@@ -167,6 +188,8 @@ async function main() {
         throw new Error(`seed.sql failed: ${(e as Error).message}`);
       }
     }
+
+    await createFirstAdmin(client, process.env, log);
   } finally {
     await client.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]).catch(() => undefined);
     await client.end();

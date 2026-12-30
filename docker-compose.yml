@@ -42,6 +42,11 @@ services:
       PG_MIGRATION_PASSWORD: ${PG_OWNER_PASSWORD:-itsm_password}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-itsm_app_password}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      # Creates the first administrator of an empty installation; see docs/OPERATIONS.md.
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-}
+      ORGANISATION_NAME: ${ORGANISATION_NAME:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,6 +80,7 @@ services:
       ITOM_API_KEY: ${ITOM_API_KEY:-}
       ITOM_TENANT_ID: ${ITOM_TENANT_ID:-default}
       ENABLE_SWAGGER: "true"
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
