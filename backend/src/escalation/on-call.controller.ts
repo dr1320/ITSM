@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -9,14 +10,53 @@ import { User } from '../auth/auth.service';
 import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { OnCallService } from './on-call.service';
 
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const wholeTurns = (o: RotaDto) => !o.shifts?.length;
+
+class ShiftDto {
+  @IsString()
+  @Matches(/\S/, { message: 'Give every shift a name' })
+  @MaxLength(40)
+  name!: string;
+
+  /** Weekdays on which it starts, 0 = Sunday. */
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose at least one day for every shift' })
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(6, { each: true })
+  days!: number[];
+
+  @Matches(TIME, { message: 'starts must be a time like 06:00' })
+  starts!: string;
+
+  /** At or before the start means the next day. */
+  @Matches(TIME, { message: 'ends must be a time like 14:00' })
+  ends!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  rotateDays!: number;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Every shift needs at least one person' })
+  @ArrayMaxSize(50)
+  @IsUuidFormat({ each: true })
+  members!: string[];
+}
+
 class RotaDto {
   @IsString()
   @MaxLength(60)
   timezone!: string;
 
-  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'handover must be a time like 09:00' })
+  @ValidateIf(wholeTurns)
+  @Matches(TIME, { message: 'handover must be a time like 09:00' })
   handover!: string;
 
+  @ValidateIf(wholeTurns)
   @IsInt()
   @Min(1)
   @Max(28)
@@ -25,11 +65,20 @@ class RotaDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startsOn must be a date like 2027-01-04' })
   startsOn!: string;
 
+  @ValidateIf(wholeTurns)
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @IsUuidFormat({ each: true })
   members!: string[];
+
+  /** Several shifts a day. Replaces handover, shiftDays and members. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => ShiftDto)
+  shifts?: ShiftDto[] | null;
 }
 
 class PeriodDto {

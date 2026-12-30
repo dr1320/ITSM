@@ -200,3 +200,39 @@ export function addBusinessMs(cal: BusinessCalendar, from: number, ms: number): 
 export function isBusinessTime(cal: BusinessCalendar, instant: number): boolean {
   return addBusinessMs(cal, instant, 0) === instant;
 }
+
+/**
+ * Lets a day's hours run past midnight ("22:00" to "06:00") by moving the rest
+ * to the next day, because the engine counts each day on its own.
+ */
+export function splitOvernight(week: BusinessCalendar['week']): BusinessCalendar['week'] {
+  const out: Record<number, WorkInterval[]> = {};
+  const add = (day: number, i: WorkInterval) => (out[day] = [...(out[day] ?? []), i]);
+  for (const [key, intervals] of Object.entries(week)) {
+    const day = Number(key);
+    for (const { start, end } of intervals ?? []) {
+      if (parseMinutes(end) > parseMinutes(start)) add(day, { start, end });
+      else {
+        add(day, { start, end: '24:00' });
+        if (parseMinutes(end) > 0) add((day + 1) % 7, { start: '00:00', end });
+      }
+    }
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => parseMinutes(a.start) - parseMinutes(b.start));
+  return out as BusinessCalendar['week'];
+}
+
+/** The reverse of `splitOvernight`, for showing hours the way people enter them. */
+export function joinOvernight(week: BusinessCalendar['week']): BusinessCalendar['week'] {
+  const out: Record<number, WorkInterval[]> = {};
+  for (let d = 0; d < 7; d++) out[d] = (week[d as Weekday] ?? []).map((i) => ({ ...i }));
+  for (let d = 0; d < 7; d++) {
+    const late = out[d].find((i) => i.end === '24:00' && i.start !== '00:00');
+    const next = out[(d + 1) % 7];
+    const early = next.find((i) => i.start === '00:00');
+    if (!late || !early || parseMinutes(early.end) > parseMinutes(late.start)) continue;
+    late.end = early.end;
+    next.splice(next.indexOf(early), 1);
+  }
+  return Object.fromEntries(Object.entries(out).filter(([, list]) => list.length)) as BusinessCalendar['week'];
+}

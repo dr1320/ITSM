@@ -3,21 +3,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowDown, ArrowLeft, ArrowUp, PhoneCall, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, PhoneCall, Trash2 } from 'lucide-react';
+import { RotaEditor } from '@/components/rota-editor';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { onCallApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import type { OnCallOverview, Rota } from '@/lib/types';
+import type { OnCallOverview } from '@/lib/types';
 
 type Group = OnCallOverview['groups'][number];
 type Run = (action: () => Promise<OnCallOverview>) => Promise<boolean>;
 
 const field = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const zones: string[] = typeof Intl.supportedValuesOf === 'function' ? ['UTC', ...Intl.supportedValuesOf('timeZone')] : ['UTC'];
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function gapText(gaps: Group['gaps']): string {
+  const [g] = gaps;
+  if (gaps.length === 7 && gaps.every((x) => x.from === g.from && x.to === g.to)) return `${g.from} to ${g.to} on any day`;
+  return gaps.map((x) => `${DAY_NAMES[x.fromDay]} ${x.from} to ${DAY_NAMES[x.toDay]} ${x.to}`).join('; ');
+}
 
 function Period({ submit, busy, onSubmit, children }: { submit: string; busy: boolean; onSubmit: (p: { startsAt: string; endsAt: string }) => void; children?: React.ReactNode }) {
   const [from, setFrom] = useState('');
@@ -34,75 +40,6 @@ function Period({ submit, busy, onSubmit, children }: { submit: string; busy: bo
       <label className="space-y-1 text-xs text-muted-foreground">From<Input required type="datetime-local" className="text-foreground" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
       <label className="space-y-1 text-xs text-muted-foreground">Until<Input required type="datetime-local" className="text-foreground" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
       <Button type="submit" size="sm" disabled={busy || !from || !to}>{submit}</Button>
-    </form>
-  );
-}
-
-function RotaEditor({ group, onDone, run }: { group: Group; onDone: () => void; run: Run }) {
-  const [rota, setRota] = useState<Rota>(
-    group.rota ?? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', handover: '09:00', shiftDays: 7, startsOn: today(), members: group.members.map((m) => m.id) },
-  );
-  const set = (change: Partial<Rota>) => setRota((r) => ({ ...r, ...change }));
-  const name = (id: string) => group.members.find((m) => m.id === id)?.name;
-  const move = (i: number, by: number) => {
-    const members = [...rota.members];
-    [members[i], members[i + by]] = [members[i + by], members[i]];
-    set({ members });
-  };
-  const inRota = rota.members.filter((id) => name(id)); // people who left the group are dropped on save
-  const others = group.members.filter((m) => !rota.members.includes(m.id));
-
-  return (
-    <form
-      className="space-y-4 rounded-lg border p-3"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (await run(() => onCallApi.setRota(group.id, { ...rota, members: inRota }))) onDone();
-      }}
-    >
-      <div className="flex flex-wrap gap-3">
-        <label className="space-y-1 text-xs text-muted-foreground">Turn length
-          <select className={`${field} block text-foreground`} value={rota.shiftDays} onChange={(e) => set({ shiftDays: Number(e.target.value) })}>
-            {Array.from(new Set([1, 7, 14, 28, rota.shiftDays])).sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : d % 7 === 0 ? `${d / 7} week${d > 7 ? 's' : ''}` : `${d} days`}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs text-muted-foreground">Starts on<Input required type="date" className="text-foreground" value={rota.startsOn} onChange={(e) => set({ startsOn: e.target.value })} /></label>
-        <label className="space-y-1 text-xs text-muted-foreground">Handover at<Input required type="time" className="text-foreground" value={rota.handover} onChange={(e) => set({ handover: e.target.value })} /></label>
-        <label className="space-y-1 text-xs text-muted-foreground">Time zone
-          <select className={`${field} block max-w-56 text-foreground`} value={rota.timezone} onChange={(e) => set({ timezone: e.target.value })}>
-            {Array.from(new Set([rota.timezone, ...zones])).map((z) => <option key={z}>{z}</option>)}
-          </select>
-        </label>
-      </div>
-      <div>
-        <p className="text-xs text-muted-foreground">Order of turns</p>
-        <ol className="mt-1 space-y-1">
-          {inRota.map((id, i) => (
-            <li key={id} className="flex items-center gap-1 text-sm">
-              <span className="w-6 text-muted-foreground">{i + 1}.</span>
-              <span className="flex-1">{name(id)}</span>
-              <Button type="button" variant="ghost" size="icon" aria-label={`Move ${name(id)} up`} disabled={i === 0} onClick={() => move(rota.members.indexOf(id), -1)}><ArrowUp className="h-4 w-4" /></Button>
-              <Button type="button" variant="ghost" size="icon" aria-label={`Move ${name(id)} down`} disabled={i === inRota.length - 1} onClick={() => move(rota.members.indexOf(id), 1)}><ArrowDown className="h-4 w-4" /></Button>
-              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${name(id)}`} onClick={() => set({ members: rota.members.filter((m) => m !== id) })}><Trash2 className="h-4 w-4" /></Button>
-            </li>
-          ))}
-        </ol>
-        {others.length > 0 && (
-          <select aria-label="Add a person" className={`${field} mt-2`} value="" onChange={(e) => set({ members: [...rota.members, e.target.value] })}>
-            <option value="" disabled>Add a person…</option>
-            {others.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </select>
-        )}
-      </div>
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={inRota.length === 0}>Save rota</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>Cancel</Button>
-        {group.rota && (
-          <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={async () => { if (window.confirm(`Remove the on-call rota of ${group.name}? The whole group is alerted instead.`) && (await run(() => onCallApi.removeRota(group.id)))) onDone(); }}>
-            Remove rota
-          </Button>
-        )}
-      </div>
     </form>
   );
 }
@@ -177,6 +114,12 @@ export default function OnCallPage() {
                   {g.now.length ? g.now.map((p) => `${p.name} (${p.why})`).join(', ') : 'Nobody can be reached'}
                 </p>
               )}
+              {g.gaps.length > 0 && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+                  <p>No shift covers {gapText(g.gaps)} ({g.rota?.timezone}). The whole group is alerted then.</p>
+                </div>
+              )}
               {form === 'rota' && <RotaEditor key={g.id} group={g} run={run} onDone={() => setOpen(null)} />}
               {form === 'cover' && (
                 <Period submit="Take over" busy={busy} onSubmit={async (p) => { if (await run(() => onCallApi.takeOver(g.id, { userId: cover, ...p }))) setOpen(null); }}>
@@ -193,7 +136,7 @@ export default function OnCallPage() {
                 <div className="grid gap-4 text-sm md:grid-cols-2">
                   <div>
                     <p className="text-xs text-muted-foreground">Coming turns</p>
-                    <ul className="mt-1 space-y-0.5">{g.turns.map((t) => <li key={t.startsAt}>{time(t.startsAt)}: {name(t.userId)}</li>)}</ul>
+                    <ul className="mt-1 space-y-0.5">{g.turns.map((t) => <li key={`${t.startsAt}-${t.shift}`}>{time(t.startsAt)}: {name(t.userId)}{t.shift && <span className="text-muted-foreground"> ({t.shift})</span>}</li>)}</ul>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Taken over</p>

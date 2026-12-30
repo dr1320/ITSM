@@ -6,7 +6,7 @@ import { localDateOf } from '../sla/business-calendar';
 import { Database } from '../tickets/database.module';
 import type { Actor } from '../tickets/tickets.service';
 import { ROTA_COLUMNS, resolve, rotaFromRow } from './people';
-import { Rota, upcomingTurns } from './rota';
+import { Rota, coverageGaps, upcomingTurns } from './rota';
 
 const TENANT = `tenant_id = current_setting('app.tenant_id')::uuid`;
 const DAY = 86_400_000;
@@ -29,7 +29,8 @@ export class OnCallService {
     return this.run(actor, (tx) => this.load(tx));
   }
 
-  setRota(actor: Actor, groupId: string, rota: Rota) {
+  setRota(actor: Actor, groupId: string, input: Rota) {
+    const rota = input.shifts?.length ? this.fromShifts(input) : input;
     return this.run(actor, async (tx) => {
       try {
         localDateOf(rota.timezone, Date.now());
@@ -38,6 +39,7 @@ export class OnCallService {
       }
       if (Number.isNaN(Date.parse(rota.startsOn)) || new Date(rota.startsOn).toISOString().slice(0, 10) !== rota.startsOn) throw new BadRequestException('The start date does not exist');
       if (new Set(rota.members).size !== rota.members.length) throw new BadRequestException('Each person can appear once in the rota');
+      if (rota.members.length > 50) throw new BadRequestException('A rota can have at most 50 people');
       if ((await tx.query(`SELECT 1 FROM assignment_group WHERE ${TENANT} AND id = $1`, [groupId])).rowCount === 0) throw new NotFoundException('Group not found');
       const { rows } = await tx.query(
         `SELECT u.id FROM app_user u JOIN group_member m ON m.tenant_id = u.tenant_id AND m.user_id = u.id AND m.group_id = $1
@@ -46,11 +48,11 @@ export class OnCallService {
       );
       if (rows.length !== rota.members.length) throw new BadRequestException('Everyone in the rota must be an active member of the group');
       await tx.query(
-        `INSERT INTO oncall_rota (tenant_id, group_id, timezone, handover, shift_days, starts_on, members, updated_by)
-         VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO oncall_rota (tenant_id, group_id, timezone, handover, shift_days, starts_on, members, updated_by, shifts)
+         VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (tenant_id, group_id) DO UPDATE SET timezone = EXCLUDED.timezone, handover = EXCLUDED.handover, shift_days = EXCLUDED.shift_days,
-           starts_on = EXCLUDED.starts_on, members = EXCLUDED.members, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [groupId, rota.timezone, rota.handover, rota.shiftDays, rota.startsOn, rota.members, actor.id],
+           starts_on = EXCLUDED.starts_on, members = EXCLUDED.members, shifts = EXCLUDED.shifts, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [groupId, rota.timezone, rota.handover, rota.shiftDays, rota.startsOn, rota.members, actor.id, rota.shifts?.length ? JSON.stringify(rota.shifts) : null],
       );
       return this.load(tx);
     });
@@ -129,6 +131,15 @@ export class OnCallService {
 
   // ---------------------------------------------------------- internals --
 
+  /** With shifts, the plain-turn settings are unused; `members` lists everyone who takes part. */
+  private fromShifts(input: Rota): Rota {
+    const shifts = input.shifts!;
+    const names = shifts.map((s) => s.name.trim().toLowerCase());
+    if (new Set(names).size !== names.length) throw new BadRequestException('Give each shift its own name');
+    for (const s of shifts) if (new Set(s.members).size !== s.members.length) throw new BadRequestException('Each person can appear once in a shift');
+    return { ...input, handover: '00:00', shiftDays: 7, members: [...new Set(shifts.flatMap((s) => s.members))], shifts };
+  }
+
   private checkPeriod(from: Date, to: Date, maxDays: number) {
     if (to <= from) throw new BadRequestException('The end must be after the start');
     if (to.getTime() <= Date.now()) throw new BadRequestException('That period is already over');
@@ -182,6 +193,7 @@ export class OnCallService {
         rota,
         // The same lookup a real escalation uses.
         now: rota ? await resolve(tx, { assignment_group_id: g.id, next_group_id: null, assignee_id: null, service_ids: [] }, ['on_call'], { at: now }) : [],
+        gaps: rota ? coverageGaps(rota) : [],
         turns: rota ? upcomingTurns(rota, now.getTime(), Math.max(6, rota.members.length)) : [],
         overrides: row ? overrides.filter((o) => o.rota_id === row.id).map(({ id, userId, startsAt, endsAt }) => ({ id, userId, startsAt, endsAt })) : [],
       });

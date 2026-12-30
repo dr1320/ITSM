@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALWAYS_ON, BusinessCalendar, addBusinessMs, businessMsBetween, isBusinessTime, validateCalendar } from './business-calendar';
-import { SlaInstance, SlaPolicyCandidate, completeClock, elapsedAt, pauseClock, policyMatches, resumeClock, retargetClock, selectPolicies, SlaService, startClock, timersFor } from './sla.service';
+import { ALWAYS_ON, BusinessCalendar, addBusinessMs, businessMsBetween, isBusinessTime, joinOvernight, splitOvernight, validateCalendar } from './business-calendar';
+import { SlaInstance, SlaPolicyCandidate, completeClock, elapsedAt, pauseClock, policyMatches, rebaseClock, resumeClock, retargetClock, selectPolicies, SlaService, startClock, timersFor } from './sla.service';
 
 const H = 3_600_000;
 const nineToFive = [{ start: '09:00', end: '17:00' }];
@@ -179,4 +179,43 @@ test('every sweep re-enqueues an overdue clock under a new job id, so a failed j
   assert.equal(ids[0], ids[1]);
   assert.notEqual(ids[1], ids[2]);
   assert.ok(ids.every((id) => !id.includes(':')), 'BullMQ job ids may not contain ":"');
+});
+
+test('changing working hours keeps the time used and moves the deadline', () => {
+  const utc: BusinessCalendar = { ...IST, id: 'old', timezone: 'UTC', holidays: new Set() };
+  // Started Tue 09:00 UTC, 8h target. At 11:00 UTC (16:30 IST) 2h are used and India time takes over.
+  const sla = startClock(base, 8 * H, utc, at('2026-11-17T09:00:00Z'));
+  const now = at('2026-11-17T11:00:00Z');
+  const moved = rebaseClock(sla, utc, { ...IST, holidays: new Set() }, now);
+  assert.equal(moved.elapsedMs, 2 * H);
+  assert.equal(moved.calendarId, 'ist');
+  assert.equal(moved.generation, sla.generation + 1);
+  // 6h left: 30 min until 17:00 IST on Tuesday, then 5.5h on Wednesday.
+  assert.equal(moved.dueAt, at('2026-11-18T14:30:00+05:30'));
+  assert.equal(elapsedAt(moved, IST, now), 2 * H);
+});
+
+test('changing working hours leaves missed deadlines, paused and finished clocks alone', () => {
+  const t0 = at('2026-11-17T09:00:00+05:30');
+  const late = { ...startClock(base, 1 * H, IST, t0), breached: true };
+  assert.equal(rebaseClock(late, IST, ALWAYS_ON, at('2026-11-17T16:00:00+05:30')).dueAt, late.dueAt);
+  const paused = pauseClock(startClock(base, 8 * H, IST, t0), IST, t0 + H);
+  assert.deepEqual(rebaseClock(paused, IST, ALWAYS_ON, t0 + 5 * H), { ...paused, calendarId: '24x7' });
+});
+
+test('overnight hours are split at midnight, round the end of the week too', () => {
+  assert.deepEqual(splitOvernight({ 5: [{ start: '22:00', end: '06:00' }], 6: [{ start: '20:00', end: '02:00' }, { start: '09:00', end: '13:00' }] }), {
+    0: [{ start: '00:00', end: '02:00' }],
+    5: [{ start: '22:00', end: '24:00' }],
+    6: [{ start: '00:00', end: '06:00' }, { start: '09:00', end: '13:00' }, { start: '20:00', end: '24:00' }],
+  });
+  const night: BusinessCalendar = { id: 'n', timezone: 'UTC', holidays: new Set(), week: splitOvernight({ 1: [{ start: '22:00', end: '06:00' }] }) };
+  validateCalendar(night);
+  assert.equal(addBusinessMs(night, at('2026-11-16T23:00:00Z'), 5 * H), at('2026-11-17T04:00:00Z')); // straight through midnight
+});
+
+test('hours are shown the way they were entered', () => {
+  const entered = { 5: [{ start: '22:00', end: '06:00' }], 6: [{ start: '09:00', end: '13:00' }, { start: '20:00', end: '02:00' }] };
+  assert.deepEqual(joinOvernight(splitOvernight(entered)), entered);
+  assert.deepEqual(splitOvernight(joinOvernight(ALWAYS_ON.week)), ALWAYS_ON.week); // round the clock stays whole days
 });

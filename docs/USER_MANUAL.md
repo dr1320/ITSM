@@ -173,10 +173,21 @@ Set up under **Admin > Escalation**: pick a template (small team, mid-size IT, r
 The **On call** page (from the workspace) shows who answers for each group.
 
 - **Rota:** administrators choose the order, turn length, handover time and time zone. "On call" escalation steps alert that person only; a group without a rota is alerted as a whole.
+- **Shifts:** choose "Several shifts a day" for patterns such as morning, evening and night, or weekdays and weekends. Each shift has its own days, hours and order of people. The page warns about hours no shift covers; the whole group is alerted then. If shifts overlap, the one listed first is alerted.
 - **Take over a period:** a member can put themselves on call, for example to swap; an administrator can choose anyone.
 - **Absences:** staff enter their own dates and who covers. Escalations then go to that person, or for on-call steps to the next one in the rota if nobody is named. No reason is asked or stored.
 - **Service owners** are set under Admin > Escalation. They are alerted when an agent names the affected service on the ticket.
 - If everyone a policy names is away without cover, the fallback roles are alerted anyway, so a ticket never alerts nobody.
+
+### Working hours
+
+SLA deadlines only count time inside working hours. Administrators set them under **Admin > Working hours**:
+
+- Hours for each day, with split days (09:00-13:00 and 14:00-18:00) and nights that end the next day, a time zone, and holidays.
+- Several sets, such as "India office" and "24x7 support", and which SLA uses which.
+- Before saving, the page lists every open deadline that would move. Time already used is kept, and missed deadlines keep their date.
+- An escalation that is already waiting keeps its planned time; its next step uses the new hours.
+- Hours that tickets were measured with cannot be deleted, because those tickets still show their SLA.
 
 ### Alert emails
 

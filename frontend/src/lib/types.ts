@@ -394,12 +394,24 @@ export interface EscalationPreview {
 
 // ========== On call ==========
 
+export interface Shift {
+  name: string;
+  /** 0 = Sunday. */
+  days: number[];
+  starts: string;
+  ends: string;
+  rotateDays: number;
+  members: string[];
+}
+
 export interface Rota {
   timezone: string;
   handover: string;
   shiftDays: number;
   startsOn: string;
   members: string[];
+  /** Several shifts a day; the fields above except time zone and start are then unused. */
+  shifts?: Shift[] | null;
 }
 
 export interface OnCallOverview {
@@ -409,9 +421,37 @@ export interface OnCallOverview {
     members: Array<{ id: string; name: string }>;
     rota: Rota | null;
     now: Array<{ id: string; name: string; why: string }>;
-    turns: Array<{ userId: string; startsAt: string; endsAt: string }>;
+    turns: Array<{ userId: string; startsAt: string; endsAt: string; shift: string | null }>;
+    /** Hours of the week no shift covers, 0 = Sunday. */
+    gaps: Array<{ fromDay: number; from: string; toDay: number; to: string }>;
     overrides: Array<{ id: string; userId: string; startsAt: string; endsAt: string }>;
   }>;
   absences: Array<{ id: string; userId: string; delegateId: string | null; startsAt: string; endsAt: string }>;
   staff: Array<{ id: string; name: string }>;
+}
+
+// ========== Working hours ==========
+
+export interface WorkingCalendar {
+  id: string;
+  name: string;
+  timezone: string;
+  /** 0 = Sunday. An end at or before the start is the next day. */
+  week: Record<number, Array<{ start: string; end: string }>>;
+  holidays: Array<{ day: string; name: string }>;
+  version: number;
+  openNow: boolean;
+  openClocks: number;
+}
+
+export interface WorkingHours {
+  calendars: WorkingCalendar[];
+  policies: Array<{ id: string; name: string; ticketType: string; metric: string; targetMinutes: number; calendarId: string }>;
+  /** After a change: how many deadlines it moved. */
+  moved?: number;
+}
+
+export interface DeadlinePreview {
+  total: number;
+  changes: Array<{ number: string; title: string; metric: string; from: string | null; to: string | null }>;
 }

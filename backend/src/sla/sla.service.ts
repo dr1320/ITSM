@@ -193,6 +193,24 @@ export function retargetClock(sla: SlaInstance, cal: BusinessCalendar, targetMs:
   };
 }
 
+/**
+ * Working hours changed. Time used so far stays as it was counted; from now on
+ * the new hours apply. An already missed deadline keeps its original date.
+ */
+export function rebaseClock(sla: SlaInstance, oldCal: BusinessCalendar, newCal: BusinessCalendar, now: number): SlaInstance {
+  const calendarId = newCal.id;
+  if (sla.state !== 'running') return { ...sla, calendarId };
+  const elapsedMs = elapsedAt(sla, oldCal, now);
+  return {
+    ...sla,
+    calendarId,
+    elapsedMs,
+    segmentStartedAt: now,
+    dueAt: sla.breached || elapsedMs >= sla.targetMs ? sla.dueAt : addBusinessMs(newCal, now, sla.targetMs - elapsedMs),
+    generation: sla.generation + 1,
+  };
+}
+
 /** The measured event happened (first response sent, ticket resolved). */
 export function completeClock(sla: SlaInstance, cal: BusinessCalendar, now: number): SlaInstance {
   if (sla.state === 'met' || sla.state === 'breached') return sla;
@@ -335,6 +353,8 @@ export class SlaService {
   async startForTicket(tx: Tx, tenantId: string, ticketId: string, policies: SlaPolicy[]): Promise<void> {
     const now = this.now();
     for (const policy of policies) {
+      // Wait for a change of working hours in progress, so the clock starts on the final ones.
+      await tx.query('SELECT 1 FROM business_calendar WHERE id = $1 FOR SHARE', [policy.calendarId]);
       const cal = await this.calendars.get(tx, policy.calendarId);
       const [{ id }] = await tx.query<{ id: string }>('SELECT gen_random_uuid() AS id');
       const sla = startClock(
@@ -533,6 +553,39 @@ export class SlaService {
     for (const { job, runAt } of timersFor(sla, cal, warnThresholds)) {
       await this.queue.schedule(`${job.slaId}.${job.generation}.${job.kind}.${job.threshold}`, job, runAt);
     }
+  }
+
+  /**
+   * Moves open clocks to new working hours, or with `dryRun` only works out what
+   * would change. `oldCal` must be the hours they have been counted with so far.
+   */
+  async rebase(
+    tx: Tx,
+    oldCal: BusinessCalendar,
+    newCal: BusinessCalendar,
+    opts: { policyId?: string; dryRun?: boolean } = {},
+  ): Promise<Array<{ ticketId: string; metric: SlaMetric; from: number | null; to: number | null }>> {
+    const rows = await tx.query<SlaRow>(
+      `${SELECT_SLA}
+        WHERE s.tenant_id = current_setting('app.tenant_id')::uuid AND s.calendar_id = $1 AND s.state IN ('running', 'paused')
+          AND ($2::uuid IS NULL OR s.policy_id = $2) ORDER BY s.id${opts.dryRun ? '' : ' FOR UPDATE OF s'}`,
+      [oldCal.id, opts.policyId ?? null],
+    );
+    const now = this.now();
+    const changes = [];
+    for (const row of rows) {
+      const before = fromRow(row);
+      const after = rebaseClock(before, oldCal, newCal, now);
+      if (before.dueAt !== after.dueAt) changes.push({ ticketId: before.ticketId, metric: before.metric, from: before.dueAt, to: after.dueAt });
+      if (opts.dryRun) continue;
+      await this.save(tx, after);
+      if (newCal.id !== oldCal.id) await tx.query('UPDATE sla_instance SET calendar_id = $2 WHERE id = $1', [after.id, newCal.id]);
+      if (after.state === 'running') {
+        await this.emit(tx, after, 'sla.recalculated', { from: before.dueAt, to: after.dueAt });
+        await this.schedule(after, newCal, row.warn_thresholds);
+      }
+    }
+    return changes;
   }
 
   /** SLA badge data for a set of tickets, read inside the caller's transaction. */

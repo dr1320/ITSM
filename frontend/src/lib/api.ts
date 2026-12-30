@@ -1,5 +1,8 @@
 import type {
+  DeadlinePreview,
   EscalationPreview,
+  WorkingCalendar,
+  WorkingHours,
   OnCallOverview,
   Rota,
   EscalationPolicy,
@@ -395,4 +398,17 @@ export const onCallApi = {
   addAbsence: (body: { userId?: string; delegateId?: string; startsAt: string; endsAt: string }) =>
     request<OnCallOverview>('/on-call/absences', { method: 'POST', body: JSON.stringify(body) }),
   removeAbsence: (id: string) => request<OnCallOverview>(`/on-call/absences/${id}`, { method: 'DELETE' }),
+};
+
+type CalendarBody = Pick<WorkingCalendar, 'name' | 'timezone' | 'week' | 'holidays'>;
+
+export const workingHoursApi = {
+  overview: () => request<WorkingHours>('/admin/working-hours'),
+  create: (body: CalendarBody) => request<WorkingHours>('/admin/working-hours', { method: 'POST', body: JSON.stringify(body) }),
+  preview: (id: string, body: CalendarBody) => request<DeadlinePreview>(`/admin/working-hours/${id}/preview`, { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: CalendarBody & { version: number }) => request<WorkingHours>(`/admin/working-hours/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  remove: (id: string) => request<WorkingHours>(`/admin/working-hours/${id}`, { method: 'DELETE' }),
+  previewPolicy: (id: string, calendarId: string) =>
+    request<DeadlinePreview>(`/admin/working-hours/policies/${id}/preview`, { method: 'POST', body: JSON.stringify({ calendarId }) }),
+  setPolicy: (id: string, calendarId: string) => request<WorkingHours>(`/admin/working-hours/policies/${id}`, { method: 'PUT', body: JSON.stringify({ calendarId }) }),
 };

@@ -6,9 +6,13 @@ import { Inject, Injectable, Module, OnModuleInit } from '@nestjs/common';
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
 import { Pool, PoolClient } from 'pg';
-import { BusinessCalendar, Weekday, WorkInterval } from './business-calendar';
-import { CalendarRepo, Db, SlaService, TimerJob, TimerQueue, Tx } from './sla.service';
+import { Db, SlaService, TimerJob, TimerQueue, Tx } from './sla.service';
 import { SlaController } from './sla.controller';
+import { PgCalendarRepo } from './pg-calendar.repo';
+import { WorkingHoursController } from './working-hours.controller';
+import { WorkingHoursService } from './working-hours.service';
+
+export { PgCalendarRepo };
 
 export const SLA_QUEUE = 'sla-timers';
 
@@ -45,27 +49,6 @@ export class PgDb implements Db {
     } finally {
       client.release();
     }
-  }
-}
-
-@Injectable()
-export class PgCalendarRepo implements CalendarRepo {
-  async get(tx: Tx, calendarId: string): Promise<BusinessCalendar> {
-    const [cal] = await tx.query<{ id: string; timezone: string; week: Record<string, WorkInterval[]> }>(
-      'SELECT id, timezone, week FROM business_calendar WHERE id = $1',
-      [calendarId],
-    );
-    if (!cal) throw new Error(`Calendar ${calendarId} not found`);
-    const holidays = await tx.query<{ day: string }>(
-      "SELECT to_char(day, 'YYYY-MM-DD') AS day FROM calendar_holiday WHERE calendar_id = $1",
-      [calendarId],
-    );
-    return {
-      id: cal.id,
-      timezone: cal.timezone,
-      week: cal.week as Partial<Record<Weekday, WorkInterval[]>>,
-      holidays: new Set(holidays.map((h) => h.day)),
-    };
   }
 }
 
@@ -109,10 +92,11 @@ export class SlaTimerProcessor extends WorkerHost implements OnModuleInit {
 
 @Module({
   imports: [BullModule.registerQueue({ name: SLA_QUEUE })],
-  controllers: [SlaController],
+  controllers: [SlaController, WorkingHoursController],
   providers: [
     PgDb,
     PgCalendarRepo,
+    WorkingHoursService,
     BullTimerQueue,
     SlaTimerProcessor,
     {

@@ -21,9 +21,9 @@ export interface Person { id: string; name: string; why: string }
 
 const TENANT = `tenant_id = current_setting('app.tenant_id')::uuid`;
 
-export const rotaFromRow = (r: any): Rota => ({ timezone: r.timezone, handover: r.handover, shiftDays: r.shift_days, startsOn: r.starts_on, members: r.members });
+export const rotaFromRow = (r: any): Rota => ({ timezone: r.timezone, handover: r.handover, shiftDays: r.shift_days, startsOn: r.starts_on, members: r.members, shifts: r.shifts });
 /** starts_on as text: a DATE read through node-postgres would shift with the server's time zone. */
-export const ROTA_COLUMNS = `id, group_id, timezone, handover, shift_days, to_char(starts_on, 'YYYY-MM-DD') AS starts_on, members`;
+export const ROTA_COLUMNS = `id, group_id, timezone, handover, shift_days, to_char(starts_on, 'YYYY-MM-DD') AS starts_on, members, shifts`;
 
 /** Everyone the targets mean, or the first fallback that reaches somebody. */
 export async function recipients(tx: PoolClient, s: Subject, targets: Target[], fallback: Target[], at = new Date()): Promise<{ people: Person[]; usedFallback: boolean }> {
